@@ -6,6 +6,18 @@
 
 需要 Node.js 22.12 或更新版本。首次浏览器登录需要 Microsoft Edge。
 
+软件包托管于 GitHub Packages，继承私有仓库的访问权限。先为 npm 配置包的 scope，并使用带 `read:packages` 权限的 GitHub classic PAT 登录 npm registry。安装后可直接运行 `iquest`。
+
+```sh
+npm config set @karanocave:registry https://npm.pkg.github.com
+npm login --scope=@karanocave --registry=https://npm.pkg.github.com --auth-type=legacy
+npm install -g @karanocave/iquest-contest-cli
+iquest auth login
+iquest auth status --json
+```
+
+也可以从源码运行：
+
 ```sh
 gh repo clone KaranocaVe/iquest-contest-cli
 cd iquest-contest-cli
@@ -71,5 +83,7 @@ iquest submit "$contest" selu solution.py --wait --events --json
 ## 开发
 
 `npm test` 验证命令参数、tRPC 请求、会话导入、退出协议、断线恢复和 SSE 事件重放。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。
+
+更新 `package.json` 和 lockfile 中的版本后，从默认分支手动运行 **Publish npm package**。工作流会测试并发布到 GitHub Packages，再从 registry 取回已发布的 tarball 作为 Actions artifact。
 
 2026 年 11 月 26 日在 H20 上用 SELU 验证了三种语言的样例 Run 和正式 Submit。另验证了编译失败、等待超时后恢复、请求 ID 幂等、提交详情及作废。组织者命令通过模拟服务验证了请求参数，真实参赛账号验证了权限拒绝。正式评测和样例均未返回 PTX/SASS，相关事件解析由本地测试覆盖。
