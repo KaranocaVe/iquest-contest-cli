@@ -70,4 +70,6 @@ iquest submit "$contest" selu solution.py --wait --events --json
 
 ## 开发
 
-`npm test` 在本地验证 HTTP、断线恢复和事件重放。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。平台升级后可用 `health`、赛事只读查询、样例 Run 和练习赛 Submit 检查兼容性。
+`npm test` 验证命令参数、tRPC 请求、会话导入、退出协议、断线恢复和 SSE 事件重放。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。
+
+2026 年 11 月 26 日在 H20 上用 SELU 验证了三种语言的样例 Run 和正式 Submit。另验证了编译失败、等待超时后恢复、请求 ID 幂等、提交详情及作废。组织者命令通过模拟服务验证了请求参数，真实参赛账号验证了权限拒绝。正式评测和样例均未返回 PTX/SASS，相关事件解析由本地测试覆盖。
