@@ -66,6 +66,8 @@ iquest submit "$contest" selu solution.py --wait --events --json
 | `user <username>` | 公开参赛者资料 |
 | `health` | 平台就绪状态 |
 
+有组织者权限时，可用 `iquest organizer --help` 查看赛事配置、邀请、GPU 用量、队列状态和评审命令。配置文件使用 `id`、`title`、`opensAt`、`closesAt`、`submitLimit` 和 `tasks`。日期使用 ISO 8601，`tasks` 的元素使用 `slug` 和 `basePoints`。评审文件使用 `submissionId`、`expectedRevision`、`sourceSha256`、`verdict`（`VALID` 或 `INVALID`）、`reason` 和 `evidenceRefs`。用 `organizer review <submission-id>` 查询当前评审数据。
+
 ## 开发
 
 `npm test` 在本地验证 HTTP、断线恢复和事件重放。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。平台升级后可用 `health`、赛事只读查询、样例 Run 和练习赛 Submit 检查兼容性。

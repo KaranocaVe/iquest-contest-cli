@@ -48,6 +48,16 @@ function timeout(value) {
   return integer(value, 1, 86_400)
 }
 
+async function jsonFile(path) {
+  try {
+    const contents = JSON.parse(await readText(path))
+    if (typeof contents !== 'object' || !contents || Array.isArray(contents)) throw new Error()
+    return contents
+  } catch (cause) {
+    throw new ApiError('Expected a readable JSON object in ' + path + '.', { code: 'USAGE', cause })
+  }
+}
+
 function query(parent, name, description, procedure, input = () => undefined) {
   return parent.command(name).description(description).action(async (...args) => {
     const client = await api()
@@ -191,6 +201,52 @@ waitOptions(evaluationLookupOptions(evaluations.command('wait <id>').description
     const client = await api()
     await printEvaluation(client, await lookupEvaluation(client, ids(id, options.requestId)), options)
   })
+
+const organizer = program.command('organizer').description('Operations for accounts with the organizer role.')
+query(organizer, 'status', 'Show worker, GPU, and queue state.', 'organizer.status')
+query(organizer, 'usage <contest>', 'Show contest GPU use.', 'organizer.gpuUsage', contestId => ({ contestId }))
+query(organizer, 'configurations', 'List contest configurations and problem catalog.', 'contests.configurations')
+query(organizer, 'invitations <contest>', 'List contest invitations.', 'contests.invitations', id => ({ id }))
+query(organizer, 'review <submission-id>', 'Show private submission review.', 'organizer.inspect', submissionId => ({ submissionId }))
+
+function mutation(procedure, input) {
+  return api().then(client => client.rpc(procedure, input, { mutation: true })).then(print)
+}
+organizer.command('invite <contest> <github-user...>').description('Invite GitHub accounts.')
+  .action(async (id, users) => {
+    const names = [...new Set(users.flatMap(user => user.toLowerCase().split(/[\s,]+/)).filter(Boolean))]
+    if (!names.length || names.length > 2000) {
+      throw new ApiError('Supply between 1 and 2000 distinct GitHub usernames.', { code: 'USAGE' })
+    }
+    const client = await api()
+    const results = []
+    for (let offset = 0; offset < names.length; offset += 200) {
+      const batch = names.slice(offset, offset + 200)
+      try {
+        results.push(...await client.rpc('contests.invite', { id, names: batch.join('\n') }, { mutation: true }))
+      } catch (error) {
+        throw new ApiError(error.message, { code: error.code, status: error.status, completed: results, cause: error })
+      }
+    }
+    print(results)
+  })
+organizer.command('uninvite <contest> <github-id>').description('Remove a contest invitation.')
+  .action(async (id, githubId) => mutation('contests.uninvite', { id, githubId }))
+organizer.command('save <json-file>').description('Save contest configuration.')
+  .option('--create', 'create a new contest')
+  .option('--confirm-start', 'confirm an imminent start and configuration lock')
+  .action(async (path, options) => mutation('contests.save', {
+    ...await jsonFile(path), create: Boolean(options.create),
+    ...(options.confirmStart ? { confirmStart: true } : {}),
+  }))
+organizer.command('delete <contest>').description('Delete a contest and its evaluations.')
+  .requiredOption('--confirm <contest>', 'repeat the contest ID')
+  .action(async (id, { confirm }) => {
+    if (confirm !== id) throw new ApiError('--confirm must match the contest ID.', { code: 'USAGE' })
+    await mutation('contests.delete', { id })
+  })
+organizer.command('decide <json-file>').description('Record a private review verdict.')
+  .action(async path => mutation('organizer.decide', await jsonFile(path)))
 
 program.configureOutput({
   writeErr: () => {},
