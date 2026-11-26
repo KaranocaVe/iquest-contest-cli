@@ -1,6 +1,7 @@
-import { createElement as h, useState } from 'react'
+import { createElement as h, useMemo, useState } from 'react'
 import { Box, useInput } from 'ink'
 import { HitBox } from './mouse.js'
+import { ScorePlot } from './score-plot.js'
 import { ScoreTrend, useScoreTrend } from './trend.js'
 import { date, evaluationLines, score, time, useQuery } from './screens.js'
 import { Button, clamp, colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
@@ -114,23 +115,76 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
 
 function Leaderboard({ entries, problem, width, rows, focused, account }) {
   const [index, setIndex] = useState(0)
+  const [chart, setChart] = useState(false)
   const byId = account?.id ? entries.findIndex(item => item.userId === account.id) : -1
   const ownIndex = byId >= 0 || !account?.username ? byId : entries.findIndex(item =>
     (!account.id || !item.userId) && item.username === account.username)
   const own = entries[ownIndex]
-  const showRank = Boolean(account?.id || account?.username)
-  const count = Math.max(1, rows - (showRank ? 3 : 2))
+  const count = Math.max(1, rows - 3)
   const cursor = Math.min(index, Math.max(0, entries.length - 1))
   const { start, items } = visibleList(entries, cursor, count)
   const runtime = problem && width >= 40
   const nameWidth = width - 5 - 12 - (runtime ? 12 : 0)
-  const jump = () => setIndex(ownIndex)
+  const points = useMemo(() => entries
+    .map((entry, index) => ({
+      index, x: entry.rank ?? index + 1, units: entry.contestScoreUnits ?? entry.totalScoreUnits,
+    }))
+    .filter(point => Number.isFinite(point.x) && Number.isFinite(point.units))
+    .sort((a, b) => a.x - b.x), [entries])
+  const showingChart = chart && points.length > 0
+  const ownPoint = points.findIndex(point => point.index === ownIndex)
+  const selected = Math.max(0, points.findIndex(point => point.index === cursor))
+  const selectPoint = index => setIndex(points[index].index)
+
+  function jump() {
+    if (ownPoint < 0) setChart(false)
+    setIndex(ownIndex)
+  }
+
+  function toggleChart() {
+    if (!points.length) return
+    if (!showingChart) selectPoint(ownPoint >= 0 ? ownPoint : selected)
+    setChart(!showingChart)
+  }
 
   useInput((input, key) => {
-    if (key.eventType === 'release') return
-    if (input === 'm' && !key.ctrl && !key.meta && own) jump()
-    else setIndex(shiftIndex(cursor, entries.length, key, count))
+    if (key.eventType === 'release' || key.ctrl || key.meta) return
+    if (input === 'm' && own) jump()
+    else if (input === 't') toggleChart()
+    else if (showingChart) {
+      if (key.escape) setChart(false)
+      else selectPoint(shiftIndex(selected, points.length, key, count))
+    } else setIndex(shiftIndex(cursor, entries.length, key, count))
   }, { isActive: focused })
+
+  const controls = h(Box, { justifyContent: 'space-between' },
+    own ? h(Button, {
+      label: 'm My rank #' + (own.rank ?? ownIndex + 1), onClick: jump, color: colors.green,
+    }) : line(account?.id || account?.username ? 'My rank —' : '', { color: colors.mist }),
+    h(Button, { label: showingChart ? 't Table' : 't Chart', onClick: toggleChart, disabled: !points.length }),
+  )
+
+  if (showingChart) {
+    const point = points[selected]
+    const mine = selected === ownPoint
+    const name = '#' + point.x + ' ' + (mine ? 'You ' : '') + (entries[point.index].username ?? '—')
+    return h(HitBox, { flexDirection: 'column', flexGrow: 1,
+      onScroll: ({ y }) => { if (y) selectPoint(clamp(selected + y, points.length - 1)) },
+    },
+      controls,
+      line(problem ? 'Score by rank' : 'Total score by rank', { color: colors.mist }),
+      h(ScorePlot, {
+        points, width, height: Math.max(3, Math.min(12, rows - 4)),
+        selected, own: ownPoint, select: selectPoint, labelX: rank => '#' + rank,
+      }),
+      h(Box, { justifyContent: 'space-between', gap: 1 },
+        h(Box, { minWidth: 0, flexShrink: 1 },
+          line(name, { color: mine ? colors.green : colors.cyan, bold: true })),
+        h(Box, { flexShrink: 0 },
+          line(score(point.units), { color: mine ? colors.green : colors.cyan, bold: true })),
+      ),
+    )
+  }
 
   function row(rank, name, points, gpu, props) {
     return [
@@ -144,9 +198,7 @@ function Leaderboard({ entries, problem, width, rows, focused, account }) {
   return h(HitBox, { flexDirection: 'column', flexGrow: 1,
     onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
   },
-    own ? h(Box, null, h(Button, {
-      label: 'm My rank #' + (own.rank ?? ownIndex + 1), onClick: jump, color: colors.green,
-    })) : showRank ? line('My rank —', { color: colors.mist }) : null,
+    controls,
     h(Box, null, ...row('#', 'Competitor', problem ? 'Score' : 'Total score', 'GPU time', { color: colors.mist })),
     ...items.map((item, offset) => {
       const current = start + offset

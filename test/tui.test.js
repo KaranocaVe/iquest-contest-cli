@@ -228,10 +228,15 @@ test('TUI shows and jumps to the signed-in user on both leaderboards', async t =
     username: 'runner-' + (index + 1),
     userId: 'runner-id-' + index,
   }))
-  const rankings = [...competitors.slice(0, 33), { username: 'ranked-me', userId: account.id }]
+  const rankings = [
+    ...competitors.slice(0, 33).map((item, index) => ({ ...item, contestScoreUnits: 5000000 - index * 50000 })),
+    { username: 'ranked-me', userId: account.id, contestScoreUnits: 1234500 },
+  ]
   const standings = [
-    ...competitors.slice(0, 33).map((item, index) => ({ ...item, rank: index + 1 })),
-    { username: account.username, rank: 33 },
+    ...competitors.slice(0, 33).map((item, index) => ({
+      ...item, rank: index + 1, totalScoreUnits: 30000000 - index * 500000,
+    })),
+    { username: account.username, rank: 33, totalScoreUnits: 14000000 },
   ]
   const api = {
     async json() { return { user: account } },
@@ -259,20 +264,40 @@ test('TUI shows and jumps to the signed-in user on both leaderboards', async t =
   await tty.expect(['m My rank #34', 'runner-1'], ['You ranked-me'])
   tty.click('m My rank #34')
   await tty.expect(['You ranked-me'])
+  tty.click('t Chart')
+  const chartFrame = await tty.expect(['Score by rank', '#34 You ranked-me', '123.45 pts', '◆', 't Table'])
+  assert.match(chartFrame, /[⠁-⣿]/)
+  const ownPosition = tty.position('◆')
+  tty.send('\x1b[H')
+  await tty.expect(['#1 runner-1', '500.00 pts', '●'])
+  tty.clickAt(...ownPosition)
+  await tty.expect(['#34 You ranked-me', '123.45 pts'])
+  tty.click('t Table')
+  await tty.expect(['You ranked-me', 't Chart'], ['Score by rank'])
 
   tty.click('Standings')
   await tty.expect(['Total score', 'm My rank #33'], ['You fixture'])
   tty.click('m My rank #33')
   await tty.expect(['33   You fixture'])
-  tty.resize(48)
-  await tty.expect(['33   You fixture', 'm My rank #33'], ['EXPLORER'])
+  tty.send('t')
+  await tty.expect(['Total score by rank', '#33 You fixture', '1400.00 pts'])
+  tty.send('\x1b[H')
+  await tty.expect(['#1 runner-1', '●'])
+  tty.click('m My rank #33')
+  await tty.expect(['#33 You fixture'])
+  tty.resize(32)
+  await tty.expect(['#33 You fixture', '1400.00 pts', 'm My rank #33', 't Table'], ['EXPLORER'])
+  tty.send('\x1b')
+  await tty.expect(['33   You fixture', 't Chart'], ['Total score by rank'])
 
   tty.resize(132)
   await tty.expect(['EXPLORER', '2  Sample B'])
   tty.click('2  Sample B')
   await tty.expect(['/  Sample B', 'Problem statement'])
   tty.click('Rankings')
-  await tty.expect(['My rank —', 'fixture'], ['You fixture', 'm My rank #'])
+  await tty.expect(['My rank —', 'fixture', 't Chart'], ['You fixture', 'm My rank #'])
+  tty.send('t')
+  await tty.expect(['t Chart'], ['Score by rank'])
   tty.send('q')
   await tui
 })
