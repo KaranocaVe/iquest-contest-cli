@@ -51,7 +51,7 @@ function terminal() {
     },
     async expect(required, absent = []) {
       for (let attempt = 0; attempt < 120; attempt++) {
-        if (required.every(text => frame.includes(text)) && absent.every(text => !frame.includes(text))) return
+        if (required.every(text => frame.includes(text)) && absent.every(text => !frame.includes(text))) return frame
         await delay(25)
       }
       assert.fail('Expected ' + JSON.stringify({ required, absent }) + ' in frame:\n' + frame)
@@ -71,7 +71,14 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   }))
   const jobId = '00000000-0000-4000-8000-000000000001'
   const submissionId = '00000000-0000-4000-8000-000000000002'
+  const history = [
+    { id: submissionId, status: 'ACCEPTED', language: 'cuda', contestScoreUnits: 9807968 },
+    { id: 'zero', status: 'ACCEPTED', contestScoreUnits: 0 },
+    { id: 'failed', status: 'COMPILE_ERROR', contestScoreUnits: null },
+    { id: 'old', status: 'ACCEPTED', moderationStatus: 'INVALIDATED', contestScoreUnits: 9780711 },
+  ]
   const submitted = []
+  let detailRequests = 0
   let stream
   let waits = 0
   const api = {
@@ -84,8 +91,14 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
         return { title: task.title, description: task.title + ' statement' + extra, gpus: ['H20', 'H100'] }
       }
       if (procedure === 'submissions.getProblemLeaderboard') return [{ username: 'example-runner', rank: 1 }]
-      if (procedure === 'problems.getSubmissions') return { submissions: [{ id: submissionId, status: 'ACCEPTED', language: 'cuda' }] }
-      if (procedure === 'submissions.getSubmissionById') return { status: 'ACCEPTED', code: '// Previous submission' }
+      if (procedure === 'problems.getSubmissions') return { submissions: history }
+      if (procedure === 'submissions.getAllUserSubmissions') return history.map(item => ({
+        ...item, problem: { title: 'Sample B' },
+      }))
+      if (procedure === 'submissions.getSubmissionById') {
+        detailRequests++
+        return { status: 'ACCEPTED', code: '// Previous submission' }
+      }
       throw new Error('Unexpected RPC ' + procedure)
     },
     async json(path, options) {
@@ -121,7 +134,20 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   tty.click('Rankings')
   await tty.expect(['GPU time', 'example-runner'])
   tty.click('History')
-  await tty.expect(['This problem', 'ACCEPTED'])
+  const historyFrame = await tty.expect(['This problem', 'Score', '980.80 pts', '0.00 pts', '978.07 pts'])
+  assert.match(historyFrame, /ACCEPTED[^│\n]*980\.80 pts/)
+  assert.match(historyFrame, /COMPILE_ERROR[^│\n]*— +│/)
+  assert.match(historyFrame, /INVALIDATED[^│\n]*978\.07 pts/)
+  tty.click('a All submissions')
+  await tty.expect(['All submissions', 'a This problem', 'Sample B · cuda', '980.80 pts'])
+  tty.resize(32)
+  const narrowFrame = await tty.expect(['980.80 pts', '0.00 pts', '978.07 pts'], ['EXPLORER'])
+  assert.match(narrowFrame, /COMPILE_ERROR[^│\n]*— +│/)
+  assert.equal(detailRequests, 0)
+  tty.resize(132)
+  await tty.expect(['EXPLORER', '980.80 pts'])
+  tty.click('a This problem')
+  await tty.expect(['This problem', 'a All submissions', '980.80 pts'])
   tty.click('ACCEPTED')
   await tty.expect(['v Source', 'Esc Back'])
   tty.click('v Source')

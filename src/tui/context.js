@@ -22,7 +22,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const entries = (byProblem ? list.data?.submissions : list.data) ?? []
   const record = useQuery(api, detail && 'submissions.getSubmissionById', { id: detail }, refresh)
   const cursor = Math.min(index, Math.max(0, entries.length - 1))
-  const count = Math.max(1, rows - 2)
+  const count = Math.max(1, rows - 3)
   const toggleScope = () => { setAll(value => !value); setIndex(0) }
   const toggleSource = () => setSource(value => !value)
   const open = id => { setDetail(id); setSource(false) }
@@ -55,21 +55,34 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   }
   const label = byProblem ? 'This problem' : 'All submissions'
   const visible = visibleList(entries, cursor, count)
+  const scoreWidth = 12
+  const statusWidth = 15
+  const metadataWidth = width - statusWidth - scoreWidth - 1
+  function row(status, points, metadata, statusStyle, scoreStyle) {
+    return [
+      h(Box, { width: statusWidth, flexShrink: 0 }, line(status, statusStyle)),
+      h(Box, { width: metadataWidth, marginLeft: 1, flexShrink: 0 },
+        metadataWidth >= 5 ? line(metadata, { color: colors.mist }) : null),
+      h(Box, { width: scoreWidth, flexShrink: 0, justifyContent: 'flex-end' }, line(points, scoreStyle)),
+    ]
+  }
   return h(HitBox, { flexDirection: 'column', flexGrow: 1,
     onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
   },
     h(Box, { gap: 2 }, line(label, { color: colors.mist }),
       task ? h(Button, { label: byProblem ? 'a All submissions' : 'a This problem', onClick: toggleScope }) : null),
-    !entries.length ? h(Notice, { request: list, empty: 'No submissions' }) : null,
+    entries.length
+      ? h(Box, null, ...row('  Status', 'Score', 'Submission', { color: colors.mist }, { color: colors.mist }))
+      : h(Notice, { request: list, empty: 'No submissions' }),
     ...visible.items.map((item, offset) => {
       const selected = visible.start + offset === cursor
+      const metadata = [!byProblem && item.problem?.title, item.language, item.gpuType, date(item.createdAt)]
+        .filter(Boolean).join(' · ')
       return h(HitBox, { key: item.id, onClick: () => open(item.id) },
-        line((selected ? '› ' : '  ') + (item.moderationStatus ?? item.status), {
-          color: selected ? colors.cyan : stateColor(item.status), bold: selected,
-        }),
-        line('  ' + [!byProblem && item.problem?.title, item.language, item.gpuType, date(item.createdAt)]
-          .filter(Boolean).join(' · '),
-          { color: colors.mist }),
+        ...row((selected ? '› ' : '  ') + (item.moderationStatus ?? item.status),
+          score(item.contestScoreUnits), metadata,
+          { color: selected ? colors.cyan : stateColor(item.status), bold: selected },
+          { color: selected ? colors.cyan : undefined, bold: selected }),
       )
     }),
     entries.length ? line('↑↓ Select   Enter Details' +
