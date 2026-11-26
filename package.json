@@ -1,0 +1,25 @@
+{
+  "name": "iquest-contest-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Node.js CLI for the IQuest GPU-kernel competition",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "bin": {
+    "iquest": "./bin/iquest.js"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "commander": "15.1.0",
+    "playwright-core": "1.65.1",
+    "superjson": "2.2.7"
+  },
+  "files": [
+    "bin/",
+    "src/"
+  ]
+}
