@@ -1,0 +1,148 @@
+import { createElement as h, useState } from 'react'
+import { Box, useInput } from 'ink'
+import { date, evaluationLines, score, time, useQuery } from './screens.js'
+import { colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
+
+export const contextTabs = [
+  { id: 'problem', label: 'Problem' },
+  { id: 'rankings', label: 'Rankings' },
+  { id: 'standings', label: 'Standings' },
+  { id: 'history', label: 'History' },
+]
+
+function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }) {
+  const [index, setIndex] = useState(0)
+  const [detail, setDetail] = useState(null)
+  const [source, setSource] = useState(false)
+  const [all, setAll] = useState(false)
+  const byProblem = task && !all
+  const list = useQuery(api, byProblem ? 'problems.getSubmissions' : 'submissions.getAllUserSubmissions',
+    byProblem ? { contestId: contest.id, problemSlug: task.slug } : undefined, refresh)
+  const entries = (byProblem ? list.data?.submissions : list.data) ?? []
+  const record = useQuery(api, detail && 'submissions.getSubmissionById', { id: detail }, refresh)
+  const cursor = Math.min(index, Math.max(0, entries.length - 1))
+  const count = Math.max(1, rows - 2)
+  useInput((input, key) => {
+    if (detail) {
+      if (key.escape) setDetail(null)
+      if (input === 'v' && typeof record.data?.code === 'string') setSource(value => !value)
+      return
+    }
+    if (input === 'a' && task) {
+      setAll(value => !value)
+      setIndex(0)
+      return
+    }
+    setIndex(shiftIndex(cursor, entries.length, key, count))
+    if (key.return && entries[cursor]) {
+      setDetail(entries[cursor].id)
+      setSource(false)
+    }
+  }, { isActive: focused })
+
+  if (detail) {
+    if (!record.data) return h(Notice, { request: record, empty: 'Submission details unavailable' })
+    const data = record.data
+    return h(Box, { flexDirection: 'column', flexGrow: 1 },
+      line(detail, { color: colors.mist }),
+      line('Esc Back' + (typeof data.code === 'string' ? '   v ' + (source ? 'Results' : 'Source') : ''),
+        { color: colors.mist, dimColor: true }),
+      h(Reader, { key: String(source), text: source ? data.code : evaluationLines(data).join('\n'),
+        width, rows: rows - 2, focused, kind: source ? 'code' : undefined, horizontalWithShift: true,
+        accent: stateColor(data.status) }),
+    )
+  }
+  const label = byProblem ? 'This problem  ·  a All submissions' :
+    'All submissions' + (task ? '  ·  a This problem' : '')
+  const visible = visibleList(entries, cursor, count)
+  return h(Box, { flexDirection: 'column' },
+    line(label, { color: colors.mist }),
+    !entries.length ? h(Notice, { request: list, empty: 'No submissions' }) : null,
+    ...visible.items.map((item, offset) => {
+      const selected = visible.start + offset === cursor
+      return h(Box, { key: item.id },
+        line((selected ? '› ' : '  ') + (item.moderationStatus ?? item.status), {
+          color: selected ? colors.cyan : stateColor(item.status), bold: selected,
+        }),
+        line('  ' + [!byProblem && item.problem?.title, item.language, item.gpuType, date(item.createdAt)]
+          .filter(Boolean).join(' · '),
+          { color: colors.mist }),
+      )
+    }),
+    entries.length ? line('↑↓ Select   Enter Details' +
+      (entries.length > count ? '   ' + (cursor + 1) + '/' + entries.length : ''),
+    { color: colors.mist, dimColor: true }) : null,
+  )
+}
+
+function Leaderboard({ entries, problem, width, rows, focused }) {
+  const [index, setIndex] = useState(0)
+  const count = Math.max(1, rows - 2)
+  const cursor = Math.min(index, entries.length - 1)
+  const { start, items } = visibleList(entries, cursor, count)
+  const runtime = problem && width >= 40
+  const nameWidth = width - 5 - 12 - (runtime ? 12 : 0)
+
+  useInput((_, key) => setIndex(shiftIndex(cursor, entries.length, key, count)), { isActive: focused })
+
+  function row(rank, username, points, gpu, props) {
+    return [
+      h(Box, { width: 5, flexShrink: 0 }, line(rank, props)),
+      h(Box, { width: nameWidth, flexShrink: 0 }, line(username, props)),
+      h(Box, { width: 12, flexShrink: 0, justifyContent: 'flex-end' }, line(points, props)),
+      runtime ? h(Box, { width: 12, flexShrink: 0, justifyContent: 'flex-end' }, line(gpu, props)) : null,
+    ]
+  }
+
+  return h(Box, { flexDirection: 'column' },
+    h(Box, null, ...row('#', 'Competitor', problem ? 'Score' : 'Total score', 'GPU time', { color: colors.mist })),
+    ...items.map((item, offset) => {
+      const current = start + offset
+      const selected = current === cursor && focused
+      return h(Box, { key: current, backgroundColor: selected ? '#193245' : undefined },
+        ...row(item.rank ?? current + 1, item.username ?? '—',
+          score(item.contestScoreUnits ?? item.totalScoreUnits), time(item.totalRuntimeMs),
+          { color: selected ? colors.cyan : undefined, bold: selected }))
+    }),
+    entries.length > count ? h(Box, { justifyContent: 'flex-end' },
+      line((start + 1) + '–' + (start + items.length) + ' / ' + entries.length, { color: colors.mist })) : null,
+  )
+}
+
+export function Context({ api, width, height, focused, tab, contest, task, problem, refresh }) {
+  const rankings = useQuery(api, tab === 'rankings' && task && 'submissions.getProblemLeaderboard',
+    task ? { contestId: contest.id, slug: task.slug } : undefined, refresh)
+  const standings = useQuery(api, tab === 'standings' && contest && 'contests.standings',
+    contest ? { id: contest.id } : undefined, refresh)
+  const bodyWidth = width - 4
+  const rows = height - 7
+  let body
+  if (tab === 'problem') {
+    const data = problem.data
+    const parameters = data?.parameters?.map(param =>
+      param.name + ' (' + param.type + (String(param.pointer) === 'true' ? '*' : '') + ')')
+    const statement = [data?.description?.trim() || 'No problem statement',
+      parameters?.length ? '## Kernel parameters\n' + parameters.join('\n') : null].filter(Boolean).join('\n\n')
+    body = !data ? h(Notice, { request: problem, empty: 'Select a contest and problem in Explorer' }) :
+      h(Box, { flexDirection: 'column', flexGrow: 1 },
+        line(data.title, { bold: true }),
+        line([task?.label, task?.slug, data.difficulty].filter(Boolean).join(' · '), { color: colors.mist }),
+        h(Reader, { key: task?.slug, text: statement,
+          width: bodyWidth, rows: rows - 2, focused, kind: 'statement' }),
+      )
+  } else if (tab === 'history') {
+    body = h(SubmissionHistory, { key: (contest?.id ?? '') + '/' + (task?.slug ?? ''),
+      api, contest, task, refresh, focused, width: bodyWidth, rows })
+  } else {
+    const request = tab === 'rankings' ? rankings : standings
+    const entries = tab === 'rankings' ? request.data : request.data?.rows
+    body = entries?.length ? h(Leaderboard, {
+      key: tab + ':' + contest?.id + ':' + task?.slug,
+      entries, problem: tab === 'rankings', width: bodyWidth, rows, focused,
+    }) : h(Notice, { request, empty: 'No ranked entries' })
+  }
+  return h(Panel, { title: 'CONTEST', focused, width, height },
+    h(Tabs, { entries: contextTabs, value: tab, compact: bodyWidth < 39 }),
+    body,
+  )
+}

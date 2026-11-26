@@ -1,202 +1,157 @@
-import { createElement as h, useCallback, useEffect, useRef, useState } from 'react'
-import { render, useApp, useInput } from 'ink'
-import { enqueue, lookupEvaluation, waitForEvaluation } from '../evaluations.js'
-import { readKernel } from '../source.js'
-import { evaluationLines, loadScreen } from './screens.js'
-import { Document, Frame, Menu, ResumeForm, SourceForm, line } from './ui.js'
+import { createElement as h, useMemo, useState } from 'react'
+import { Box, render, useApp, useInput, useWindowSize } from 'ink'
+import { Context, contextTabs } from './context.js'
+import { useEvaluation } from './runner.js'
+import { date, getLayout, useQuery } from './screens.js'
+import { colors, line, Navigator, stateColor } from './ui.js'
+import { Workspace } from './workspace.js'
 
-const home = { kind: 'home' }
+const panes = ['nav', 'center', 'work']
+const tabs = contextTabs.map(tab => tab.id)
 
-function Screen({ api, route, activate, lastJob, selections }) {
-  const [state, setState] = useState({})
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-    loadScreen(api, route, signal).then(
-      screen => { if (!signal.aborted) setState({ screen }) },
-      error => { if (!signal.aborted) setState({ error }) },
-    )
-    return () => controller.abort()
-  }, [api, route])
+function Header({ width, contest, catalog, task, session }) {
+  const account = session.data
+  const user = account ? '@' + (account.username ?? account.name ?? account.id) :
+    session.loading ? 'Connecting…' : session.error ? 'Session unavailable' : 'Sign in with iquest auth login'
+  const quota = catalog?.submitLimit == null ? '' :
+    ' · ' + (catalog.submitsUsed ?? '—') + '/' + catalog.submitLimit + ' submissions'
+  const schedule = contest?.state === 'UPCOMING' ? 'Opens ' + date(contest.opensAt) :
+    contest?.state === 'RUNNING' ? 'Closes ' + date(contest.closesAt) : ''
+  const wide = width >= 65
 
-  const { screen, error } = state
-  if (error) return h(Frame, { title: 'Request failed', subtitle: error.message,
-    controls: 'r Retry   Esc Back   q Quit' })
-  if (!screen) return h(Frame, { title: 'Loading…', controls: 'Esc Back   q Quit' })
-  if (screen.document) return h(Document, screen)
-
-  const id = lastJob?.jobId ?? lastJob?.requestId
-  const recent = id && route.kind === 'home' ? {
-    label: lastJob.terminal ? 'View latest evaluation' : 'Reconnect to latest evaluation',
-    detail: id,
-    route: {
-      kind: 'evaluation',
-      ids: lastJob.jobId ? { jobId: id } : { requestId: id },
-    },
-  } : null
-  return h(Menu, {
-    screen: recent ? { ...screen, items: [...screen.items, recent] } : screen,
-    activate,
-    initial: selections.get(route),
-    remember: index => selections.set(route, index),
-  })
-}
-
-function Confirmation({ route, start }) {
-  useInput((_, key) => { if (key.return) start() })
-  return h(Frame, { title: 'Confirm submission', controls: 'Enter Submit   Esc Back   q Quit' },
-    line(route.contestId + ' / ' + route.slug),
-    line(route.settings.path),
-    line(route.settings.language + ' · ' + route.settings.gpu, { dimColor: true }),
-    line('This sends a scored submission and may use one contest attempt.', { color: 'yellow' }),
+  return h(Box, { flexDirection: 'column', paddingX: 1, height: 2, flexShrink: 0 },
+    h(Box, { justifyContent: 'space-between' },
+      h(Box, { minWidth: 0, flexShrink: 1 },
+        line(' IQUEST ', { color: '#142638', backgroundColor: colors.cyan, bold: true }),
+        line('  ' + (contest?.title ?? 'Contest console'), { bold: true }),
+        task ? line('  /  ' + task.title, { color: colors.mist }) : null,
+      ),
+      wide ? h(Box, { marginLeft: 1, maxWidth: Math.floor(width * 0.35), flexShrink: 0 },
+        line(user, { color: account ? colors.green : colors.amber })) : null,
+    ),
+    h(Box, { justifyContent: 'space-between' },
+      h(Box, { minWidth: 0, flexShrink: 1 },
+        contest ? line(contest.state, { color: stateColor(contest.state), bold: true }) : null,
+        line(quota || (!contest ? 'GPU kernel evaluation' : ''), { color: colors.mist }),
+        wide && schedule ? line('  ·  ' + schedule + ' UTC+8', { color: colors.mist }) : null,
+      ),
+      !wide ? line(user, { color: account ? colors.green : colors.amber }) : null,
+    ),
   )
 }
 
-function Evaluation({ api, route, track }) {
-  const [view, setView] = useState({ phase: route.mode ? 'Reading kernel…' : 'Looking up job…' })
-  useEffect(() => {
-    const controller = new AbortController()
-    const { signal } = controller
-
-    async function evaluate() {
-      let receipt
-      if (route.ids) {
-        receipt = await lookupEvaluation(api, route.ids, AbortSignal.any([signal, AbortSignal.timeout(20_000)]))
-      } else {
-        const source = await readKernel(route.settings.path, {
-          contestId: route.contestId, problemSlug: route.slug,
-          language: route.settings.language, gpu: route.settings.gpu,
-        })
-        signal.throwIfAborted()
-        receipt = await enqueue(api, route.mode, source, {
-          signal,
-          onRequest: requestId => {
-            track({ requestId })
-            setView({ phase: 'Waiting for admission…', requestId })
-          },
-        })
-      }
-
-      signal.throwIfAborted()
-      track(receipt)
-      setView({ phase: receipt.status, ...receipt })
-      const result = await waitForEvaluation(api, receipt, {
-        timeoutMs: 900_000,
-        signal,
-        onEvent: ({ data }) => {
-          if (signal.aborted) return
-          setView(previous => {
-            const next = { ...previous }
-            if (data.status === 'TEST_RESULT') {
-              next.phase = 'CHECKING'
-              next.tests = (previous.tests ?? 0) + 1
-              next.totalTests = data.total_tests ?? previous.totalTests
-            } else if (data.status === 'BENCHMARK_RESULT') {
-              next.phase = 'BENCHMARKING'
-              next.benchmarks = (previous.benchmarks ?? 0) + 1
-            } else if (!['PTX', 'SASS', 'WARNING'].includes(data.status)) {
-              next.phase = data.status
-              next.ahead = data.ahead ?? previous.ahead
-            }
-            return next
-          })
-        },
-      })
-
-      if (signal.aborted) return
-      track({ jobId: result.jobId, requestId: result.requestId, terminal: true })
-      setView(previous => ({ ...previous, phase: result.status, finished: true,
-        result: result.result ?? { status: result.status } }))
-    }
-
-    evaluate().catch(error => {
-      if (signal.aborted) return
-      if (route.mode && error.details?.requestId && error.code !== 'ADMISSION_UNKNOWN' && !error.details?.jobId) {
-        track(null)
-      }
-      setView(previous => ({ ...previous, error: error.message }))
-    })
-    return () => controller.abort()
-  }, [api, route, track])
-
-  const title = route.ids ? 'Evaluation' : route.mode === 'run' ? 'Sample run' : 'Submission evaluation'
-  const ids = [
-    view.requestId && 'Request ID: ' + view.requestId,
-    view.jobId && 'Job ID: ' + view.jobId,
-    view.submissionId && 'Submission ID: ' + view.submissionId,
-  ].filter(Boolean)
-  if (view.finished) {
-    return h(Document, { title, lines: ids, document: evaluationLines(view.result).join('\n') })
-  }
-  if (view.error) {
-    return h(Document, { title, lines: ids, document: view.error, subtitle: 'Evaluation unavailable' })
-  }
-
-  return h(Frame, { title, controls: 'Esc Back   q Quit' },
-    line(view.phase, { bold: true, color: 'cyan' }),
-    view.phase === 'IN_QUEUE' && view.ahead != null ? line('Jobs ahead: ' + view.ahead) : null,
-    view.tests !== undefined ? line('Test results received: ' + view.tests +
-      (view.totalTests != null ? ' / ' + view.totalTests : '')) : null,
-    view.benchmarks !== undefined ? line('Benchmark results received: ' + view.benchmarks) : null,
-    ...ids.map(value => line(value, { key: value, dimColor: true })),
-    view.jobId ? line('The evaluation continues on IQuest when you leave this view.', { dimColor: true }) : null,
+function Footer({ focus, dialog, mode }) {
+  const narrow = mode === 'single'
+  const actions = dialog ? 'Esc Cancel' : {
+    nav: narrow ? '←→ Lists  ↑↓ Move  ↵ Open' : '←→ Switch lists   ↑↓ Move   Enter Open',
+    center: narrow ? '←→ Tabs  ↑↓ Scroll' : '←→ Switch tabs   ↑↓ Scroll   PgUp/PgDn Jump',
+    work: narrow ? 'o Output/Code  ↑↓ Scroll' : 'o Toggle output/code   ↑↓ Scroll   PgUp/PgDn Jump',
+  }[focus]
+  return h(Box, { flexDirection: 'column', paddingX: 1, height: 2, flexShrink: 0 },
+    line(actions, { color: colors.mist }),
+    line(dialog ? (dialog === 'confirm' ? 'Ctrl+C Quit' : 'Ctrl+U Clear   Ctrl+C Quit') : narrow ? 'Tab Pane  1/2/3 Jump  R Reload  q Quit' :
+      'Tab / Shift+Tab Focus   1 Explorer   2 Contest   3 Workspace   R Refresh   q Quit', { color: colors.cyan }),
   )
 }
 
-function App({ api, onTrack }) {
+function App({ api, track }) {
   const { exit } = useApp()
-  const [stack, setStack] = useState([home])
-  const [reload, setReload] = useState(0)
+  const { columns, rows } = useWindowSize()
+  const layout = getLayout(columns)
+  const tooShort = rows < 18 || columns < 32
+  const height = Math.max(14, rows - 4)
+  const [focus, setFocus] = useState('nav')
+  const [tab, setTab] = useState('problem')
+  const [contestId, setContestId] = useState(null)
+  const [slug, setSlug] = useState(null)
+  const [refresh, setRefresh] = useState(0)
+  const [submissionRefresh, updateSubmissions] = useState(0)
   const [sources, setSources] = useState({})
-  const [lastJob, setLastJob] = useState(null)
-  const selections = useRef(new WeakMap()).current
-  const track = useCallback(job => {
-    onTrack(job)
-    setLastJob(job)
-  }, [onTrack])
-  const route = stack.at(-1)
-  const isInput = route.kind === 'source' || route.kind === 'resume'
-  const open = next => setStack(current => [...current, next])
+  const [dialog, setDialog] = useState(null)
+  const session = useQuery(api, 'session', undefined, refresh)
+  const contests = useQuery(api, 'contests.list', undefined, refresh)
+  const sorted = useMemo(() => [...(contests.data ?? [])].sort((a, b) =>
+    Number(b.state === 'RUNNING') - Number(a.state === 'RUNNING')), [contests.data])
+  const contest = sorted.find(item => item.id === contestId) ?? sorted[0]
+  const catalog = useQuery(api, contest && 'contests.get', { id: contest?.id }, refresh + submissionRefresh)
+  const tasks = catalog.data?.tasks ?? []
+  const task = tasks.find(item => item.slug === slug) ?? tasks[0]
+  const problem = useQuery(api, task && 'problems.getById', { contestId: contest?.id, slug: task?.slug }, refresh)
+  const sourceKey = JSON.stringify([contest?.id, task?.slug])
+  const activeDialog = dialog?.key === sourceKey ? dialog.mode : null
+  const textEntry = activeDialog === 'file' || activeDialog === 'resume'
+  const evaluation = useEvaluation(api, track)
+  const visible = {
+    nav: !tooShort && (layout.mode !== 'single' || focus === 'nav'),
+    center: !tooShort && (layout.mode === 'wide' || focus === 'center' || (layout.mode === 'dual' && focus === 'nav')),
+    work: !tooShort && (layout.mode === 'wide' || focus === 'work'),
+  }
 
   useInput((input, key) => {
-    if ((key.ctrl && input === 'c') || (input === 'q' && !isInput)) return exit()
-    if (key.escape) {
-      if (stack.length > 1) setStack(current => current.slice(0, -1))
+    if (key.eventType === 'release') return
+    if ((key.ctrl && input === 'c') || (!textEntry && input === 'q')) return exit()
+    if (activeDialog) {
+      if (key.escape) setDialog(null)
       return
     }
-    if (input === 'r' && !isInput && !['evaluation', 'confirm'].includes(route.kind)) {
-      setReload(value => value + 1)
+    if (key.tab) {
+      setFocus(previous => panes[(panes.indexOf(previous) + (key.shift ? 2 : 1)) % panes.length])
+    } else if (/^[123]$/.test(input) && !key.ctrl && !key.meta) {
+      setFocus(panes[Number(input) - 1])
+    } else if (input === 'R') {
+      setRefresh(value => value + 1)
+    } else if (input === '[' || input === ']' || (focus === 'center' && !key.shift && (key.leftArrow || key.rightArrow))) {
+      const step = input === '[' || key.leftArrow ? -1 : 1
+      setTab(previous => tabs[(tabs.indexOf(previous) + step + tabs.length) % tabs.length])
     }
   })
 
-  switch (route.kind) {
-    case 'source': {
-      const key = route.contestId + '/' + route.slug
-      return h(SourceForm, { route, prior: sources[key], next: settings => {
-        setSources(current => ({ ...current, [key]: settings }))
-        open({ ...route, settings, kind: route.mode === 'submit' ? 'confirm' : 'evaluation' })
-      } })
-    }
-    case 'resume':
-      return h(ResumeForm, { next: ids => open({ kind: 'evaluation', ids }) })
-    case 'confirm':
-      return h(Confirmation, { route, start: () => setStack(current =>
-        [...current.slice(0, -1), { ...route, kind: 'evaluation' }]) })
-    case 'evaluation':
-      return h(Evaluation, { api, route, track })
-    default:
-      return h(Screen, { key: stack.length + ':' + route.kind + ':' + reload, api, route,
-        activate: open, lastJob, selections })
-  }
+  return h(Box, { width: columns, height: rows, flexDirection: 'column', overflow: 'hidden' },
+    tooShort ? line('Resize terminal to at least 32 × 18  ·  q Quit', { color: colors.amber }) :
+      h(Header, { width: columns, contest, catalog: catalog.data, task, session }),
+    h(Box, { height, gap: 1, flexShrink: 0, display: tooShort ? 'none' : 'flex' },
+      h(Box, { display: visible.nav ? 'flex' : 'none' },
+        h(Navigator, {
+          width: layout.nav, height, focused: visible.nav && focus === 'nav', contests: { ...contests, data: sorted },
+          contest, catalog, task,
+          selectContest: id => {
+            if (id !== contest?.id) {
+              setContestId(id)
+              setSlug(null)
+              setTab('problem')
+            }
+          },
+          selectTask: slug => { setSlug(slug); setTab('problem') },
+        })),
+      h(Box, { display: visible.center ? 'flex' : 'none' },
+        h(Context, {
+          api, width: layout.center, height, focused: visible.center && focus === 'center', tab,
+          contest, task, problem, refresh: refresh + submissionRefresh,
+        })),
+      h(Box, { display: visible.work ? 'flex' : 'none' },
+        h(Workspace, {
+          key: sourceKey, width: layout.work, height, focused: visible.work && focus === 'work', problem,
+          source: sources[sourceKey] ?? {},
+          save: settings => setSources(current => ({
+            ...current, [sourceKey]: { ...current[sourceKey], ...settings },
+          })),
+          dialog: activeDialog, setDialog: mode => setDialog(mode ? { mode, key: sourceKey } : null),
+          view: evaluation.view,
+          start: options => evaluation.start({ contestId: contest?.id, slug: task?.slug, ...options },
+            options.mode === 'submit' ? () => updateSubmissions(value => value + 1) : undefined),
+        })),
+    ),
+    tooShort ? null : h(Footer, { focus, dialog: activeDialog, mode: layout.mode }),
+  )
 }
 
-export async function runTui(api) {
+export async function runTui(api, { stdin = process.stdin, stdout = process.stdout } = {}) {
   let latest
-  const onTrack = job => { latest = job }
-  const instance = render(h(App, { api, onTrack }), { alternateScreen: true, exitOnCtrlC: false })
+  const track = job => { latest = job }
+  const instance = render(h(App, { api, track }), { stdin, stdout, interactive: true, alternateScreen: true, exitOnCtrlC: false })
   await instance.waitUntilExit()
   if (latest && !latest.terminal) {
     const target = latest.jobId ?? latest.requestId + ' --request-id'
-    process.stdout.write('Resume with: iquest evaluations wait ' + target + '\n')
+    stdout.write('Resume with: iquest evaluations wait ' + target + '\n')
   }
 }

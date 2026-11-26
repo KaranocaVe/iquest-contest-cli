@@ -1,6 +1,6 @@
 {
   "name": "@karanocave/iquest-contest-cli",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "type": "module",
   "description": "Node.js CLI for the IQuest GPU-kernel competition",
   "repository": {
@@ -23,9 +23,9 @@
   "dependencies": {
     "commander": "15.1.0",
     "ink": "8.0.0",
-    "ink-text-input": "6.0.0",
     "playwright-core": "1.65.1",
     "react": "19.3.1",
+    "string-width": "8.3.0",
     "superjson": "2.2.7",
     "wrap-ansi": "10.0.2"
   },
