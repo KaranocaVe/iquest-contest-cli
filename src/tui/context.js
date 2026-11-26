@@ -1,6 +1,7 @@
 import { createElement as h, useState } from 'react'
 import { Box, useInput } from 'ink'
 import { HitBox } from './mouse.js'
+import { ScoreTrend } from './trend.js'
 import { date, evaluationLines, score, time, useQuery } from './screens.js'
 import { Button, clamp, colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
 
@@ -16,6 +17,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const [detail, setDetail] = useState(null)
   const [source, setSource] = useState(false)
   const [all, setAll] = useState(false)
+  const [trend, setTrend] = useState(false)
   const byProblem = task && !all
   const list = useQuery(api, byProblem ? 'problems.getSubmissions' : 'submissions.getAllUserSubmissions',
     byProblem ? { contestId: contest.id, problemSlug: task.slug } : undefined, refresh)
@@ -24,6 +26,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const cursor = Math.min(index, Math.max(0, entries.length - 1))
   const count = Math.max(1, rows - 3)
   const toggleScope = () => { setAll(value => !value); setIndex(0) }
+  const toggleTrend = () => setTrend(value => !value)
   const toggleSource = () => setSource(value => !value)
   const open = id => { setDetail(id); setSource(false) }
   const back = () => setDetail(null)
@@ -36,6 +39,14 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
     }
     if (input === 'a' && task) {
       toggleScope()
+      return
+    }
+    if (input === 't' && !key.ctrl && !key.meta) {
+      toggleTrend()
+      return
+    }
+    if (trend) {
+      if (key.escape) setTrend(false)
       return
     }
     setIndex(shiftIndex(cursor, entries.length, key, count))
@@ -53,7 +64,15 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
         accent: stateColor(data.status) }),
     )
   }
-  const label = byProblem ? 'This problem' : 'All submissions'
+  const compact = width < 43
+  const controls = h(Box, { gap: compact ? 1 : 2 },
+    line(byProblem ? 'This problem' : compact ? 'All history' : 'All submissions', { color: colors.mist }),
+    task ? h(Button, { label: byProblem ? (compact ? 'a All' : 'a All submissions') :
+      (compact ? 'a Problem' : 'a This problem'), onClick: toggleScope }) : null,
+    h(Button, { label: trend ? 't List' : 't Trend', onClick: toggleTrend, active: trend }))
+  if (trend) return h(Box, { flexDirection: 'column' }, controls,
+    h(ScoreTrend, { key: String(Boolean(byProblem)), entries, task, byProblem, request: list, width, rows: rows - 1, focused }))
+
   const visible = visibleList(entries, cursor, count)
   const scoreWidth = 12
   const statusWidth = 15
@@ -69,8 +88,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   return h(HitBox, { flexDirection: 'column', flexGrow: 1,
     onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
   },
-    h(Box, { gap: 2 }, line(label, { color: colors.mist }),
-      task ? h(Button, { label: byProblem ? 'a All submissions' : 'a This problem', onClick: toggleScope }) : null),
+    controls,
     entries.length
       ? h(Box, null, ...row('  Status', 'Score', 'Submission', { color: colors.mist }, { color: colors.mist }))
       : h(Notice, { request: list, empty: 'No submissions' }),

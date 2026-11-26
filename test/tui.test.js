@@ -32,12 +32,13 @@ function terminal() {
     return [stringWidth(lines[row].split(label)[0]) + 1, row + 1]
   }
 
+  function clickAt(x, y) {
+    stdin.write('\x1b[<0;' + x + ';' + y + 'M\x1b[<0;' + x + ';' + y + 'm')
+  }
+
   return {
-    stdin, stdout, get protocol() { return protocol },
-    click(label) {
-      const [x, y] = position(label)
-      stdin.write('\x1b[<0;' + x + ';' + y + 'M\x1b[<0;' + x + ';' + y + 'm')
-    },
+    stdin, stdout, position, clickAt, get protocol() { return protocol },
+    click: label => clickAt(...position(label)),
     async scroll(label, direction) {
       const [x, y] = position(label)
       stdin.write('\x1b[<' + (direction > 0 ? 65 : 64) + ';')
@@ -72,10 +73,11 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   const jobId = '00000000-0000-4000-8000-000000000001'
   const submissionId = '00000000-0000-4000-8000-000000000002'
   const history = [
-    { id: submissionId, status: 'ACCEPTED', language: 'cuda', contestScoreUnits: 9807968 },
-    { id: 'zero', status: 'ACCEPTED', contestScoreUnits: 0 },
+    { id: submissionId, status: 'ACCEPTED', language: 'cuda', contestScoreUnits: 9807968, createdAt: '2026-11-26T04:00:00Z' },
+    { id: 'zero', status: 'ACCEPTED', contestScoreUnits: 0, createdAt: '2026-11-26T03:00:00Z' },
     { id: 'failed', status: 'COMPILE_ERROR', contestScoreUnits: null },
-    { id: 'old', status: 'ACCEPTED', moderationStatus: 'INVALIDATED', contestScoreUnits: 9780711 },
+    { id: 'old', status: 'ACCEPTED', moderationStatus: 'INVALIDATED', contestScoreUnits: 9780711,
+      createdAt: '2026-11-26T05:00:00Z' },
   ]
   const submitted = []
   let detailRequests = 0
@@ -92,9 +94,11 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
       }
       if (procedure === 'submissions.getProblemLeaderboard') return [{ username: 'example-runner', rank: 1 }]
       if (procedure === 'problems.getSubmissions') return { submissions: history }
-      if (procedure === 'submissions.getAllUserSubmissions') return history.map(item => ({
-        ...item, problem: { title: 'Sample B' },
-      }))
+      if (procedure === 'submissions.getAllUserSubmissions') return [
+        ...history.map(item => ({ ...item, problem: { title: 'Sample B', slug: 'sample-b' } })),
+        { id: 'other', status: 'ACCEPTED', contestScoreUnits: 10240000, createdAt: '2026-11-26T02:00:00Z',
+          problem: { title: 'Earlier heat', slug: 'sample-b', contestId: 'older-contest' } },
+      ]
       if (procedure === 'submissions.getSubmissionById') {
         detailRequests++
         return { status: 'ACCEPTED', code: '// Previous submission' }
@@ -138,7 +142,25 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   assert.match(historyFrame, /ACCEPTED[^│\n]*980\.80 pts/)
   assert.match(historyFrame, /COMPILE_ERROR[^│\n]*— +│/)
   assert.match(historyFrame, /INVALIDATED[^│\n]*978\.07 pts/)
+  tty.click('t Trend')
+  const chartFrame = await tty.expect(['t List', '◆', '980.80 pts · 2026-11-26 12:00', '2/2'], ['978.07 pts'])
+  assert.match(chartFrame, /[⠁-⣿]/)
+  const lastPoint = tty.position('◆')
+  tty.send('\x1b[A')
+  await tty.expect(['0.00 pts · 2026-11-26 11:00', '1/2'])
+  tty.clickAt(...lastPoint)
+  await tty.expect(['980.80 pts · 2026-11-26 12:00'])
   tty.click('a All submissions')
+  await tty.expect(['All submissions', 'Sample B', '◆', '980.80 pts ·', ',/. Series'])
+  tty.send('.')
+  await tty.expect(['Earlier heat', 'older-contest', '1024.00 pts ·'])
+  tty.click('‹')
+  await tty.expect(['980.80 pts ·'], ['Earlier heat'])
+  tty.resize(32)
+  await tty.expect(['t List', '980.80 pts · 11-26 12:00', '◆'], ['EXPLORER'])
+  tty.send('t')
+  await tty.expect(['t Trend'])
+  tty.resize(132)
   await tty.expect(['All submissions', 'a This problem', 'Sample B · cuda', '980.80 pts'])
   tty.resize(32)
   const narrowFrame = await tty.expect(['980.80 pts', '0.00 pts', '978.07 pts'], ['EXPLORER'])

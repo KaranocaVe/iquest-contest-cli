@@ -1,6 +1,6 @@
 {
   "name": "@karanocave/iquest-contest-cli",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "type": "module",
   "description": "Node.js CLI for the IQuest GPU-kernel competition",
   "repository": {

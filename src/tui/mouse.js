@@ -65,8 +65,9 @@ export function mouseInput(stdin, stdout) {
       const clicked = target && pressed === target.element.current
       pressed = undefined
       if (clicked) {
+        const area = measureElement(target.element.current)
         target.focus?.()
-        target.click()
+        target.click({ x: x - area.x, y: y - area.y })
       }
     }
   }
@@ -139,7 +140,7 @@ export function HitBox({ onClick, onScroll, children, ...props }) {
   const element = useRef(null)
   const canClick = Boolean(onClick)
   const canScroll = Boolean(onScroll)
-  const click = useEffectEvent(() => onClick())
+  const click = useEffectEvent(event => onClick(event))
   const scroll = useEffectEvent(event => onScroll(event))
   const activate = useEffectEvent(() => focus?.())
   useLayoutEffect(() => {
