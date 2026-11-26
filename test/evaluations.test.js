@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createApi } from '../src/api.js'
-import { enqueue, waitForEvaluation } from '../src/evaluations.js'
+import { enqueue, readEvents, waitForEvaluation } from '../src/evaluations.js'
 
 const requestId = '11111111-1111-4111-8111-111111111111'
 const jobId = '22222222-2222-4222-8222-222222222222'
@@ -64,4 +64,45 @@ test('does not follow redirects with the IQuest Cookie header', async () => {
   } })
   await assert.rejects(api.json('/api/auth/session'), { status: 302 })
   await assert.rejects(api.request('https://example.invalid/'), { code: 'PROTOCOL' })
+})
+
+test('parses mixed SSE line endings, queue updates, and multiline data across chunks', async () => {
+  const input = stream([
+    ': keepalive\r', '\n\n',
+    'event: queue\r\ndata: {"status":"IN_QUEUE","ahead":2}\r\n\r',
+    '\nid: 5\ndata: {"status":"PTX",\rdata: "content":"kernel"}\n\r',
+    'id: 6\rdata: {"status":"SASS","content":"instructions"}\r\r',
+    'id: 7\rdata: {"status":"PASSED","jobTerminal":true}\r\r',
+  ]).body.getReader()
+  const events = []
+  for await (const event of readEvents(input)) events.push(event)
+  assert.deepEqual(events, [
+    { id: null, event: 'queue', data: { status: 'IN_QUEUE', ahead: 2 } },
+    { id: 5, event: 'message', data: { status: 'PTX', content: 'kernel' } },
+    { id: 6, event: 'message', data: { status: 'SASS', content: 'instructions' } },
+    { id: 7, event: 'message', data: { status: 'PASSED', jobTerminal: true } },
+  ])
+})
+
+test('returns the request ID and job ID when a stream is malformed', async () => {
+  const api = createApi(undefined, { fetcher: async () =>
+    stream(['id: 1\ndata: {"status":"COMPILING"}\n\nid: 2\ndata: {bad}\n\n']),
+  })
+  await assert.rejects(waitForEvaluation(api, receipt, { timeoutMs: 1000 }), {
+    code: 'PROTOCOL',
+    details: { requestId, jobId, lastEventId: 1 },
+  })
+})
+
+test('returns admission errors without retrying POST', async () => {
+  let requests = 0
+  const api = createApi(undefined, { fetcher: async () => {
+    requests++
+    return Response.json({ code: 'ACTIVE_EVALUATION', error: 'Another evaluation is still active.' },
+      { status: 429 })
+  } })
+  await assert.rejects(enqueue(api, 'run', { code: 'source' }, { requestId }), {
+    code: 'ACTIVE_EVALUATION', status: 429, details: { requestId, admitted: undefined, protocol: undefined },
+  })
+  assert.equal(requests, 1)
 })

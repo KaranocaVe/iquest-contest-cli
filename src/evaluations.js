@@ -71,11 +71,11 @@ export async function enqueue(api, mode, source, { requestId = randomUUID(), onR
   })
 }
 
-function parseFrame(block) {
+function parseFrame(fields) {
   let id = null
   let event = 'message'
   const lines = []
-  for (const line of block.split(/\r\n|\r|\n/)) {
+  for (const line of fields) {
     const separator = line.indexOf(':')
     if (separator < 1) continue
     const field = line.slice(0, separator)
@@ -105,21 +105,37 @@ function parseFrame(block) {
 
 export async function* readEvents(reader, touch = () => {}) {
   const decoder = new TextDecoder()
-  const delimiter = /\r\n\r\n|\n\n|\r\r|\r\n\n|\n\r\n/
+  const newline = /\r\n|[\r\n]/g
+  const limit = 8_454_144
+  const fields = []
   let buffer = ''
+  let size = 0
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return
-    touch()
-    buffer += decoder.decode(value, { stream: true })
-    let match
-    while ((match = delimiter.exec(buffer))) {
-      if (match.index > 8_454_144) throw new ApiError('Evaluation event is too large.', { code: 'PROTOCOL' })
-      const frame = parseFrame(buffer.slice(0, match.index))
-      buffer = buffer.slice(match.index + match[0].length)
-      if (frame) yield frame
+    if (!done) touch()
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+    newline.lastIndex = 0
+    let offset = 0
+    for (const match of buffer.matchAll(newline)) {
+      const end = match.index + match[0].length
+      // A CR at the end of a chunk may be the first half of CRLF.
+      if (!done && end === buffer.length && match[0] === '\r') break
+      const line = buffer.slice(offset, match.index)
+      offset = end
+      if (line) {
+        size += line.length
+        if (size > limit) throw new ApiError('Evaluation event is too large.', { code: 'PROTOCOL' })
+        fields.push(line)
+      } else {
+        const frame = parseFrame(fields)
+        fields.length = 0
+        size = 0
+        if (frame) yield frame
+      }
     }
-    if (buffer.length > 8_454_144) throw new ApiError('Evaluation event is too large.', { code: 'PROTOCOL' })
+    buffer = buffer.slice(offset)
+    if (size + buffer.length > limit) throw new ApiError('Evaluation event is too large.', { code: 'PROTOCOL' })
+    if (done) return
   }
 }
 
@@ -178,7 +194,11 @@ export async function waitForEvaluation(api, receipt, { timeoutMs, onEvent, afte
         }
       }
     } catch (error) {
-      if ([400, 401, 403, 404, 410].includes(error.status) || error.code === 'PROTOCOL') throw error
+      if ([400, 401, 403, 404, 410].includes(error.status) || error.code === 'PROTOCOL') {
+        throw new ApiError(error.message, {
+          ...error.details, code: error.code, status: error.status, requestId, jobId, lastEventId: cursor,
+        })
+      }
     } finally {
       clearTimeout(timer)
       idle.abort()
