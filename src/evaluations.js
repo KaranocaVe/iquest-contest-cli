@@ -27,12 +27,14 @@ export async function lookupEvaluation(api, { requestId, jobId }, signal) {
   return validateReceipt(await api.json(path, { signal }), { requestId, jobId })
 }
 
-export async function enqueue(api, mode, source, { requestId = randomUUID(), onRequest } = {}) {
+export async function enqueue(api, mode, source, { requestId = randomUUID(), onRequest, signal } = {}) {
   uuid(requestId)
   onRequest?.(requestId)
   const body = JSON.stringify({ ...source, requestId })
-  const deadline = AbortSignal.timeout(60_000)
+  const timeout = AbortSignal.timeout(60_000)
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
   for (;;) {
+    signal?.throwIfAborted()
     try {
       const response = await api.json(routes[mode], {
         method: 'POST',
@@ -42,6 +44,7 @@ export async function enqueue(api, mode, source, { requestId = randomUUID(), onR
       })
       return validateReceipt(response, { requestId })
     } catch (error) {
+      signal?.throwIfAborted()
       const ignored = error.status === 503 && error.details?.protocol === 2 &&
         error.details?.admitted === false && ['DRAINING', 'REPLICA_BUSY'].includes(error.code)
       const uncertain = error.code === 'NETWORK' || error.code === 'PROTOCOL' ||
@@ -66,6 +69,7 @@ export async function enqueue(api, mode, source, { requestId = randomUUID(), onR
       if (deadline.aborted) break
     }
   }
+  signal?.throwIfAborted()
   throw new ApiError('Evaluation admission could not be confirmed. Resume using the same request ID.', {
     code: 'ADMISSION_UNKNOWN', requestId,
   })
@@ -139,9 +143,10 @@ export async function* readEvents(reader, touch = () => {}) {
   }
 }
 
-export async function waitForEvaluation(api, receipt, { timeoutMs, onEvent, after = 0 }) {
+export async function waitForEvaluation(api, receipt, { timeoutMs, onEvent, after = 0, signal }) {
   const { jobId, requestId } = receipt
-  const deadline = AbortSignal.timeout(timeoutMs)
+  const timeout = AbortSignal.timeout(timeoutMs)
+  const deadline = signal ? AbortSignal.any([signal, timeout]) : timeout
   const path = '/api/evaluations/' + uuid(jobId) + '/events?after='
   const events = []
   let cursor = after
@@ -211,6 +216,7 @@ export async function waitForEvaluation(api, receipt, { timeoutMs, onEvent, afte
     }
   }
 
+  signal?.throwIfAborted()
   throw new ApiError('Stopped waiting. The evaluation can be resumed.', {
     code: 'WAIT_TIMEOUT', requestId, jobId, lastEventId: cursor,
   })

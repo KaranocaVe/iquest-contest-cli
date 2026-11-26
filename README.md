@@ -29,6 +29,14 @@ iquest auth status --json
 
 `auth login` 打开独立的 Edge 窗口。在网页完成 GitHub 登录后，CLI 将 IQuest 会话保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/iquest/session-cookie`，权限为 `0600`。可用 `IQUEST_SESSION_FILE` 指定路径。无界面执行可通过 secret manager 注入 `IQUEST_COOKIE`，也可以通过标准输入将该站点的 Cookie header 传给 `iquest auth import`。环境变量优先于本地文件。用 `iquest auth logout` 删除本地会话，加 `--remote` 同时在 IQuest 退出。若浏览器共用同一会话，远端退出也可能使浏览器需要重新登录。环境变量由调用方清除。
 
+## 交互式终端
+
+```sh
+iquest tui
+```
+
+方向键选择，Enter 打开，Esc 返回，`q` 退出。可以查看赛题、榜单和自己的提交，在题目页输入本机源码路径运行样例或提交正式评测。Tab 在路径、语言和 GPU 之间切换，正式提交前会显示确认页。评测界面展示队列、测试和 benchmark。离开评测界面后，评测会在平台继续运行，可用 Job ID 或 Request ID 重新连接。TUI 使用和 CLI 相同的 IQuest 登录。Agent 可以继续调用下面的 JSON 命令。
+
 ## zsh 补全
 
 在执行过 `compinit` 的 zsh 会话中运行：

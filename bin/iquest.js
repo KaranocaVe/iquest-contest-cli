@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError, Option } from 'commander'
 import { readFile } from 'node:fs/promises'
-import { extname } from 'node:path'
 import { ApiError, createApi } from '../src/api.js'
 import { forgetCookie, importCookie, loadCookie, loginWithEdge, signOut, whoAmI } from '../src/auth.js'
 import { zshCompletion } from '../src/completion.js'
 import { enqueue, lookupEvaluation, waitForEvaluation } from '../src/evaluations.js'
+import { readKernel, readText } from '../src/source.js'
 import { languageChoices, languageId, template } from '../src/templates.js'
 
 const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -27,14 +27,6 @@ function diagnostic(data) {
 
 async function api() {
   return createApi(await loadCookie())
-}
-
-async function readText(path) {
-  if (path !== '-') return readFile(path, 'utf8')
-  let text = ''
-  process.stdin.setEncoding('utf8')
-  for await (const chunk of process.stdin) text += chunk
-  return text
 }
 
 function integer(value, min, max) {
@@ -173,20 +165,11 @@ function submitCommand(mode, description) {
     .option('--request-id <uuid>', 'reuse a request ID for an identical evaluation')
     .option('--wait', 'wait for the final verdict'))
     .action(async (contestId, problemSlug, path, options) => {
-      const inferred = { '.cu': 'cuda', '.cpp': 'cuda', '.py': 'python' }[extname(path).toLowerCase()]
-      const language = options.language ?? inferred
-      if (!language) throw new ApiError('Supply --language for this file or stdin.', { code: 'USAGE' })
-      if (path === '-' && process.stdin.isTTY) {
-        throw new ApiError('Pipe the source to stdin when using -.', { code: 'USAGE' })
-      }
-      const code = await readText(path)
-      if (!code.trim() || code.length > 524_288) {
-        throw new ApiError('Kernel source must contain 1 to 524,288 characters.', { code: 'USAGE' })
-      }
+      const source = await readKernel(path, {
+        contestId, problemSlug, language: options.language, gpu: options.gpu,
+      })
       const client = await api()
-      const receipt = await enqueue(client, mode, {
-        contestId, problemSlug, code, language, gpuType: options.gpu.toUpperCase(),
-      }, {
+      const receipt = await enqueue(client, mode, source, {
         requestId: options.requestId,
         onRequest: requestId => diagnostic({ type: 'evaluation.request', requestId }),
       })
@@ -265,6 +248,15 @@ organizer.command('decide <json-file>').description('Record a private review ver
 program.command('completion').description('Generate a shell completion script.')
   .command('zsh').description('Write the zsh completion script to stdout.')
   .action(() => process.stdout.write(zshCompletion(program)))
+
+program.command('tui').description('Open the interactive terminal interface.')
+  .action(async () => {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) {
+      throw new ApiError('The TUI requires an interactive terminal.', { code: 'USAGE' })
+    }
+    const { runTui } = await import('../src/tui/app.js')
+    await runTui(await api())
+  })
 
 program.configureOutput({
   writeErr: () => {},

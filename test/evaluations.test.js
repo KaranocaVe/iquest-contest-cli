@@ -106,3 +106,22 @@ test('returns admission errors without retrying POST', async () => {
   })
   assert.equal(requests, 1)
 })
+
+test('leaving a waiting screen aborts the stream without retrying the job', async () => {
+  const controller = new AbortController()
+  let requests = 0
+  const api = createApi(undefined, { fetcher: async (_url, { signal }) => {
+    requests++
+    assert.equal(signal.aborted, false)
+    return new Response(new ReadableStream({
+      start: stream => {
+        signal.addEventListener('abort', () => stream.error(signal.reason), { once: true })
+        controller.abort()
+      },
+    }), { headers: { 'Content-Type': 'text/event-stream' } })
+  } })
+  await assert.rejects(waitForEvaluation(api, receipt, {
+    timeoutMs: 2000, signal: controller.signal,
+  }), { name: 'AbortError' })
+  assert.equal(requests, 1)
+})

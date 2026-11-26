@@ -18,6 +18,18 @@ test('generates zsh completion without loading credentials or making a request',
   assert.match(stdout, /3:file:_files/)
 })
 
+test('rejects TUI usage without a terminal before loading credentials', () => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [entry, 'tui'], {
+    encoding: 'utf8',
+    env: { ...process.env, IQUEST_COOKIE: 'invalid-cookie' },
+  })
+  assert.equal(status, 2)
+  assert.equal(stdout, '')
+  assert.deepEqual(JSON.parse(stderr).error, {
+    code: 'USAGE', message: 'The TUI requires an interactive terminal.',
+  })
+})
+
 function stubFetch() {
   const expected = JSON.parse(process.env.IQUEST_TEST_REQUEST)
   globalThis.fetch = async (url, options) => {

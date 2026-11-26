@@ -51,7 +51,7 @@ export function createApi(cookie, { fetcher = fetch } = {}) {
     })
   }
 
-  async function rpc(procedure, input, { mutation = false } = {}) {
+  async function rpc(procedure, input, { mutation = false, signal } = {}) {
     const path = '/api/trpc/' + procedure
     const serialized = input === undefined ? undefined : JSON.stringify(SuperJSON.serialize(input))
     const body = mutation
@@ -59,8 +59,9 @@ export function createApi(cookie, { fetcher = fetch } = {}) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: serialized,
+        signal,
       })
-      : await json(serialized === undefined ? path : path + '?input=' + encodeURIComponent(serialized))
+      : await json(serialized === undefined ? path : path + '?input=' + encodeURIComponent(serialized), { signal })
     if (!body?.result?.data || !Object.hasOwn(body.result.data, 'json')) {
       throw new ApiError('Unexpected tRPC response.', { code: 'PROTOCOL' })
     }
