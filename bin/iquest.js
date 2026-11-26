@@ -116,7 +116,13 @@ submissions.command('list').description('List your submissions.')
     const client = await api()
     if (problem && !contest) throw new ApiError('--problem requires --contest.', { code: 'USAGE' })
     if (problem) {
-      print(await client.rpc('problems.getSubmissions', { contestId: contest, problemSlug: problem }))
+      const { submissions: items } = await client.rpc('problems.getSubmissions', {
+        contestId: contest, problemSlug: problem,
+      })
+      if (!Array.isArray(items)) {
+        throw new ApiError('IQuest returned an invalid problem submission list.', { code: 'PROTOCOL' })
+      }
+      print(items)
       return
     }
     const all = await client.rpc('submissions.getAllUserSubmissions')

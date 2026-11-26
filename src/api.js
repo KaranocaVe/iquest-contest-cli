@@ -33,9 +33,9 @@ export function createApi(cookie, { fetcher = fetch } = {}) {
   async function json(path, options) {
     const response = await request(path, options)
     const body = await response.json().catch(() => undefined)
-    if (response.ok && body !== undefined) return body
-
     const rpcError = body?.error?.json
+    if (response.ok && body !== undefined && !rpcError) return body
+
     const loginRequired = response.status === 401 ||
       (response.status >= 300 && response.status < 400 &&
         response.headers.get('location')?.includes('/signin'))
@@ -45,7 +45,7 @@ export function createApi(cookie, { fetcher = fetch } = {}) {
     throw new ApiError(message, {
       code: loginRequired ? 'UNAUTHORIZED' :
         rpcError?.data?.code ?? body?.code ?? (response.ok ? 'PROTOCOL' : 'HTTP_ERROR'),
-      status: response.status,
+      status: rpcError?.data?.httpStatus ?? response.status,
       admitted: body?.admitted,
       protocol: body?.protocol,
     })
