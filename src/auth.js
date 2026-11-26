@@ -96,3 +96,25 @@ export async function forgetCookie() {
   await rm(sessionFile(), { force: true })
   return { removed: true, environmentOverride: Boolean(process.env.IQUEST_COOKIE) }
 }
+
+export async function signOut(cookie, fetcher) {
+  if (!cookie) throw new ApiError('No local IQuest session.', { code: 'UNAUTHORIZED' })
+
+  const response = await createApi(cookie, { fetcher }).request('/api/auth/csrf')
+  const csrf = response.headers.getSetCookie()
+    .map(value => value.split(';', 1)[0])
+    .find(value => /^(?:__Host-)?(?:next-auth|authjs)\.csrf-token=/.test(value))
+  const { csrfToken } = await response.json().catch(() => ({})) ?? {}
+  if (!response.ok || !csrf || typeof csrfToken !== 'string' || !csrfToken) {
+    throw new ApiError('IQuest did not provide a sign-out token.', {
+      code: 'SIGNOUT_FAILED', status: response.status,
+    })
+  }
+  const result = await createApi(cookie + '; ' + csrf, { fetcher }).json('/api/auth/signout', {
+    method: 'POST',
+    body: new URLSearchParams({ csrfToken, callbackUrl: ORIGIN + '/', json: 'true' }),
+  })
+  if (result?.url !== ORIGIN + '/') {
+    throw new ApiError('IQuest did not confirm sign-out.', { code: 'SIGNOUT_FAILED' })
+  }
+}

@@ -15,7 +15,7 @@ iquest auth login
 iquest auth status --json
 ```
 
-`auth login` 打开独立的 Edge 窗口。在网页完成 GitHub 登录后，CLI 将 IQuest 会话保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/iquest/session-cookie`，权限为 `0600`。可用 `IQUEST_SESSION_FILE` 指定路径。无界面执行可通过 secret manager 注入 `IQUEST_COOKIE`，也可以通过标准输入将该站点的 Cookie header 传给 `iquest auth import`。环境变量优先于本地文件。用 `iquest auth logout` 删除本地会话。
+`auth login` 打开独立的 Edge 窗口。在网页完成 GitHub 登录后，CLI 将 IQuest 会话保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/iquest/session-cookie`，权限为 `0600`。可用 `IQUEST_SESSION_FILE` 指定路径。无界面执行可通过 secret manager 注入 `IQUEST_COOKIE`，也可以通过标准输入将该站点的 Cookie header 传给 `iquest auth import`。环境变量优先于本地文件。用 `iquest auth logout` 删除本地会话，加 `--remote` 同时在 IQuest 退出。若浏览器共用同一会话，远端退出也可能使浏览器需要重新登录。环境变量由调用方清除。
 
 ## 评测
 

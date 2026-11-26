@@ -3,7 +3,7 @@ import { Command, InvalidArgumentError } from 'commander'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { ApiError, createApi } from '../src/api.js'
-import { forgetCookie, importCookie, loadCookie, loginWithEdge, whoAmI } from '../src/auth.js'
+import { forgetCookie, importCookie, loadCookie, loginWithEdge, signOut, whoAmI } from '../src/auth.js'
 import { enqueue, lookupEvaluation, waitForEvaluation } from '../src/evaluations.js'
 import { languageId, template } from '../src/templates.js'
 
@@ -81,7 +81,11 @@ auth.command('import').description('Validate and save an IQuest Cookie header fr
     print(await importCookie(await readText('-')))
   })
 auth.command('logout').description('Remove the saved local session.')
-  .action(async () => print(await forgetCookie()))
+  .option('--remote', 'also sign out on IQuest using the current session')
+  .action(async ({ remote }) => {
+    if (remote) await signOut(await loadCookie())
+    print(await forgetCookie())
+  })
 
 program.command('health').description('Read the platform readiness endpoint.')
   .action(async () => print(await (await api()).json('/api/readyz')))
