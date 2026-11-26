@@ -250,12 +250,13 @@ program.command('completion').description('Generate a shell completion script.')
   .action(() => process.stdout.write(zshCompletion(program)))
 
 program.command('tui').description('Open the interactive terminal interface.')
-  .action(async () => {
+  .option('--no-mouse', 'leave mouse gestures to the terminal')
+  .action(async ({ mouse }) => {
     if (!process.stdin.isTTY || !process.stdout.isTTY) {
       throw new ApiError('The TUI requires an interactive terminal.', { code: 'USAGE' })
     }
     const { runTui } = await import('../src/tui/app.js')
-    await runTui(await api())
+    await runTui(await api(), { mouse })
   })
 
 program.configureOutput({

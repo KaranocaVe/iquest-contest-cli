@@ -6,23 +6,44 @@ import { PassThrough, Writable } from 'node:stream'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import test from 'node:test'
+import stringWidth from 'string-width'
 import { runTui } from '../src/tui/app.js'
 
 function terminal() {
   const stdin = new PassThrough()
   Object.assign(stdin, { isTTY: true, setRawMode(mode) { stdin.isRaw = mode }, ref() {}, unref() {} })
   let frame = ''
+  let protocol = ''
   const stdout = new Writable({
     write(chunk, _, done) {
-      const text = stripVTControlCharacters(chunk.toString())
+      const data = chunk.toString()
+      protocol += data.match(/\x1b\[\?100[06][hl]/g)?.join('') ?? ''
+      const text = stripVTControlCharacters(data)
       if (text.includes('IQUEST')) frame = text
       done()
     },
   })
   Object.assign(stdout, { isTTY: true, columns: 132, rows: 32 })
 
+  function position(label) {
+    const lines = frame.split('\n')
+    const row = lines.findIndex(line => line.includes(label))
+    assert.notEqual(row, -1, label + ' is missing from the frame')
+    return [stringWidth(lines[row].split(label)[0]) + 1, row + 1]
+  }
+
   return {
-    stdin, stdout,
+    stdin, stdout, get protocol() { return protocol },
+    click(label) {
+      const [x, y] = position(label)
+      stdin.write('\x1b[<0;' + x + ';' + y + 'M\x1b[<0;' + x + ';' + y + 'm')
+    },
+    async scroll(label, direction) {
+      const [x, y] = position(label)
+      stdin.write('\x1b[<' + (direction > 0 ? 65 : 64) + ';')
+      await delay(25)
+      stdin.write(x + ';' + y + 'M')
+    },
     send: keys => stdin.write(keys),
     resize(columns) {
       stdout.columns = columns
@@ -59,8 +80,12 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
       if (procedure === 'contests.get') return { ...contest, tasks, submitsUsed: submitted.length }
       if (procedure === 'problems.getById') {
         const task = tasks.find(task => task.slug === input.slug)
-        return { title: task.title, description: task.title + ' statement', gpus: ['H20', 'H100'] }
+        const extra = input.slug === 'sample-0' ? '\n\n' + Array.from({ length: 28 }, (_, i) => '## Section ' + i).join('\n\n') : ''
+        return { title: task.title, description: task.title + ' statement' + extra, gpus: ['H20', 'H100'] }
       }
+      if (procedure === 'submissions.getProblemLeaderboard') return [{ username: 'example-runner', rank: 1 }]
+      if (procedure === 'problems.getSubmissions') return { submissions: [{ id: submissionId, status: 'ACCEPTED', language: 'cuda' }] }
+      if (procedure === 'submissions.getSubmissionById') return { status: 'ACCEPTED', code: '// Previous submission' }
       throw new Error('Unexpected RPC ' + procedure)
     },
     async json(path, options) {
@@ -90,23 +115,39 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   })
   await tty.expect(['EXPLORER', 'CONTEST', 'KERNEL WORKSPACE', 'EVALUATION', 'Sample A statement', '@fixture'])
 
-  tty.send('3')
-  await tty.expect(['Toggle output/code'])
-  tty.send('e')
-  await tty.expect(['Local source path'])
-  tty.send('\x1b[200~' + path + '\x1b[201~\r')
+  assert.match(tty.protocol, /\x1b\[\?1000h\x1b\[\?1006h/)
+  await tty.scroll('Sample A statement', 1)
+  await tty.expect(['Section 9'], ['Sample A statement'])
+  tty.click('Rankings')
+  await tty.expect(['GPU time', 'example-runner'])
+  tty.click('History')
+  await tty.expect(['This problem', 'ACCEPTED'])
+  tty.click('ACCEPTED')
+  await tty.expect(['v Source', 'Esc Back'])
+  tty.click('v Source')
+  await tty.expect(['Previous submission'])
+  tty.click('Esc Back')
+  await tty.expect(['This problem', 'ACCEPTED'])
+
+  tty.click('e File')
+  await tty.expect(['Local source path', 'Ctrl+U Clear'])
+  tty.send('\x1b[200~' + path + '\x1b[201~')
+  await tty.expect(['solution.cu'])
+  tty.click('Enter Open')
   await tty.expect(['solution.cu', 'fixture kernel'])
-  tty.send('g')
+  tty.click('g H20')
   await tty.expect(['g H100'])
-  tty.send('s')
+  tty.click('s Submit')
   await tty.expect(['Submit for scoring?', 'solution.cu'])
-  tty.send('\x1b')
+  tty.click('Esc Cancel')
   await tty.expect(['r Run  s Submit'], ['Submit for scoring?'])
   assert.equal(submitted.length, 0)
 
   tty.send('s')
   await tty.expect(['Submit for scoring?'])
-  tty.send('\r')
+  tty.click('2  Sample B')
+  await tty.expect(['/  Sample A', 'Submit for scoring?'])
+  tty.click('Enter Submit')
   await tty.expect(['IN_QUEUE', '1/5 submissions'])
   assert.deepEqual(submitted, [{ contestId: 'practice', problemSlug: 'sample-0', code, language: 'cuda', gpuType: 'H100' }])
   stream.enqueue(Buffer.from('event: queue\ndata: {"status":"IN_QUEUE","ahead":2}\n\n'))
@@ -114,16 +155,10 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
 
   tty.resize(48)
   await tty.expect(['EVALUATION', 'Jobs ahead: 2'], ['EXPLORER', 'Sample A statement'])
-  tty.send('\t')
+  tty.click('1 Nav')
   await tty.expect(['EXPLORER'], ['KERNEL WORKSPACE', 'EVALUATION'])
-  tty.send('\x1b[C')
-  await delay(50)
-  tty.send('\x1b[B')
-  await tty.expect(['› 2  Sample B'])
-  tty.send('\r')
-  await tty.expect(['/  Sample B'])
-  tty.send('2')
-  await tty.expect(['Sample B statement'], ['EVALUATION'])
+  tty.click('2  Sample B')
+  await tty.expect(['/  Sample B', 'Sample B statement'], ['EVALUATION'])
   stream.enqueue(Buffer.from('id: 1\ndata: {"status":"ACCEPTED","jobTerminal":true,"total_tests":3,"passed_tests":3}\n\n'))
   tty.send('3')
   await tty.expect(['ACCEPTED', 'Tests passed: 3 / 3'], ['EXPLORER'])
@@ -131,4 +166,5 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   tty.send('q')
   await tui
   assert.equal(tty.stdin.isRaw, false)
+  assert.match(tty.protocol, /\x1b\[\?1006l\x1b\[\?1000l/)
 })

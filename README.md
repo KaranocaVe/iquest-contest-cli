@@ -37,6 +37,10 @@ iquest tui
 
 终端至少 105 列时会同时显示三栏。左栏选择赛事和题目，中栏查看题面、单题榜、赛事总榜和提交历史，右栏预览源码、选择语言和 GPU，并实时查看评测。65–104 列时保留左栏并切换主栏，更窄时只显示当前栏。
 
+鼠标可点击赛事、题目、标签页、提交记录、工作区按钮和底部栏切换。滚轮滚动指针下的列表、题面、源码或结果。支持 SGR 鼠标协议的终端默认开启这些操作。要把鼠标交回终端用于原生文本选择，运行 `iquest tui --no-mouse`。
+
+题面按终端宽度排版 Markdown 标题、列表、引用、表格、代码和链接。LaTeX 公式以终端可读的文本显示。链接在支持 OSC 8 的终端中可打开，图片显示替代文字及链接。
+
 | 按键 | 操作 |
 | --- | --- |
 | `Tab` / `Shift+Tab`，`1` / `2` / `3` | 切换或直接跳到指定栏 |
@@ -112,7 +116,7 @@ iquest submit "$contest" selu solution.py --wait --events --json
 
 ## 开发
 
-`npm test` 验证命令参数、tRPC 请求、会话导入、退出协议、断线恢复、SSE 事件重放，以及 TUI 的提交确认、终端缩放和跨栏评测。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。
+`npm test` 验证命令参数、tRPC 请求、会话导入、退出协议、断线恢复、SSE 事件重放，以及 TUI 的鼠标点击、滚轮、Markdown、提交确认、终端缩放和跨栏评测。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。
 
 更新 `package.json` 和 lockfile 中的版本后，从默认分支手动运行 **Publish npm package**。工作流会测试并发布到 GitHub Packages，再从 registry 取回已发布的 tarball 作为 Actions artifact。
 

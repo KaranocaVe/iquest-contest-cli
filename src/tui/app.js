@@ -1,9 +1,10 @@
 import { createElement as h, useMemo, useState } from 'react'
 import { Box, render, useApp, useInput, useWindowSize } from 'ink'
 import { Context, contextTabs } from './context.js'
+import { Mouse, MouseScope, mouseInput } from './mouse.js'
 import { useEvaluation } from './runner.js'
 import { date, getLayout, useQuery } from './screens.js'
-import { colors, line, Navigator, stateColor } from './ui.js'
+import { Button, colors, line, Navigator, stateColor } from './ui.js'
 import { Workspace } from './workspace.js'
 
 const panes = ['nav', 'center', 'work']
@@ -40,8 +41,9 @@ function Header({ width, contest, catalog, task, session }) {
   )
 }
 
-function Footer({ focus, dialog, mode }) {
-  const narrow = mode === 'single'
+function Footer({ focus, dialog, width, select, refresh, quit }) {
+  const narrow = width < 65
+  const compact = width < 81
   const actions = dialog ? 'Esc Cancel' : {
     nav: narrow ? '←→ Lists  ↑↓ Move  ↵ Open' : '←→ Switch lists   ↑↓ Move   Enter Open',
     center: narrow ? '←→ Tabs  ↑↓ Scroll' : '←→ Switch tabs   ↑↓ Scroll   PgUp/PgDn Jump',
@@ -49,8 +51,16 @@ function Footer({ focus, dialog, mode }) {
   }[focus]
   return h(Box, { flexDirection: 'column', paddingX: 1, height: 2, flexShrink: 0 },
     line(actions, { color: colors.mist }),
-    line(dialog ? (dialog === 'confirm' ? 'Ctrl+C Quit' : 'Ctrl+U Clear   Ctrl+C Quit') : narrow ? 'Tab Pane  1/2/3 Jump  R Reload  q Quit' :
-      'Tab / Shift+Tab Focus   1 Explorer   2 Contest   3 Workspace   R Refresh   q Quit', { color: colors.cyan }),
+    dialog ? line(dialog === 'confirm' ? 'Ctrl+C Quit' : 'Ctrl+U Clear   Ctrl+C Quit', { color: colors.cyan }) :
+      h(Box, { gap: 1 },
+        line(compact ? 'Tab' : 'Tab / Shift+Tab Focus', { color: colors.mist }),
+        ...panes.map((pane, index) => h(Button, { key: pane,
+          label: (index + 1) + ' ' + (compact ? ['Nav', 'Read', 'Work'] : ['Explorer', 'Contest', 'Workspace'])[index],
+          onClick: () => select(pane), active: pane === focus,
+        })),
+        h(Button, { label: compact ? 'R' : 'R Refresh', onClick: refresh }),
+        h(Button, { label: compact ? 'q' : 'q Quit', onClick: quit }),
+      ),
   )
 }
 
@@ -87,6 +97,8 @@ function App({ api, track }) {
     work: !tooShort && (layout.mode === 'wide' || focus === 'work'),
   }
 
+  const reload = () => setRefresh(value => value + 1)
+
   useInput((input, key) => {
     if (key.eventType === 'release') return
     if ((key.ctrl && input === 'c') || (!textEntry && input === 'q')) return exit()
@@ -99,7 +111,7 @@ function App({ api, track }) {
     } else if (/^[123]$/.test(input) && !key.ctrl && !key.meta) {
       setFocus(panes[Number(input) - 1])
     } else if (input === 'R') {
-      setRefresh(value => value + 1)
+      reload()
     } else if (input === '[' || input === ']' || (focus === 'center' && !key.shift && (key.leftArrow || key.rightArrow))) {
       const step = input === '[' || key.leftArrow ? -1 : 1
       setTab(previous => tabs[(tabs.indexOf(previous) + step + tabs.length) % tabs.length])
@@ -110,46 +122,61 @@ function App({ api, track }) {
     tooShort ? line('Resize terminal to at least 32 × 18  ·  q Quit', { color: colors.amber }) :
       h(Header, { width: columns, contest, catalog: catalog.data, task, session }),
     h(Box, { height, gap: 1, flexShrink: 0, display: tooShort ? 'none' : 'flex' },
-      h(Box, { display: visible.nav ? 'flex' : 'none' },
-        h(Navigator, {
-          width: layout.nav, height, focused: visible.nav && focus === 'nav', contests: { ...contests, data: sorted },
-          contest, catalog, task,
-          selectContest: id => {
-            if (id !== contest?.id) {
-              setContestId(id)
-              setSlug(null)
-              setTab('problem')
-            }
-          },
-          selectTask: slug => { setSlug(slug); setTab('problem') },
-        })),
-      h(Box, { display: visible.center ? 'flex' : 'none' },
-        h(Context, {
-          api, width: layout.center, height, focused: visible.center && focus === 'center', tab,
-          contest, task, problem, refresh: refresh + submissionRefresh,
-        })),
-      h(Box, { display: visible.work ? 'flex' : 'none' },
-        h(Workspace, {
-          key: sourceKey, width: layout.work, height, focused: visible.work && focus === 'work', problem,
-          source: sources[sourceKey] ?? {},
-          save: settings => setSources(current => ({
-            ...current, [sourceKey]: { ...current[sourceKey], ...settings },
-          })),
-          dialog: activeDialog, setDialog: mode => setDialog(mode ? { mode, key: sourceKey } : null),
-          view: evaluation.view,
-          start: options => evaluation.start({ contestId: contest?.id, slug: task?.slug, ...options },
-            options.mode === 'submit' ? () => updateSubmissions(value => value + 1) : undefined),
-        })),
+      h(MouseScope.Provider, { value: { enabled: visible.nav && !activeDialog, focus: () => setFocus('nav') } },
+        h(Box, { display: visible.nav ? 'flex' : 'none' },
+          h(Navigator, {
+            width: layout.nav, height, focused: visible.nav && focus === 'nav', contests: { ...contests, data: sorted },
+            contest, catalog, task, onFocus: () => setFocus('nav'),
+            onOpenTask: () => { if (layout.mode === 'single') setFocus('center') },
+            selectContest: id => {
+              if (id !== contest?.id) {
+                setContestId(id)
+                setSlug(null)
+                setTab('problem')
+              }
+            },
+            selectTask: slug => { setSlug(slug); setTab('problem') },
+          }))),
+      h(MouseScope.Provider, { value: { enabled: visible.center && !activeDialog, focus: () => setFocus('center') } },
+        h(Box, { display: visible.center ? 'flex' : 'none' },
+          h(Context, {
+            api, width: layout.center, height, focused: visible.center && focus === 'center', tab,
+            contest, task, problem, refresh: refresh + submissionRefresh,
+            onFocus: () => setFocus('center'), selectTab: setTab,
+          }))),
+      h(MouseScope.Provider, { value: { enabled: visible.work } },
+        h(Box, { display: visible.work ? 'flex' : 'none' },
+          h(Workspace, {
+            key: sourceKey, width: layout.work, height, focused: visible.work && focus === 'work',
+            onFocus: () => setFocus('work'), problem,
+            source: sources[sourceKey] ?? {},
+            save: settings => setSources(current => ({
+              ...current, [sourceKey]: { ...current[sourceKey], ...settings },
+            })),
+            dialog: activeDialog, setDialog: mode => setDialog(mode ? { mode, key: sourceKey } : null),
+            view: evaluation.view,
+            start: options => evaluation.start({ contestId: contest?.id, slug: task?.slug, ...options },
+              options.mode === 'submit' ? () => updateSubmissions(value => value + 1) : undefined),
+          }))),
     ),
-    tooShort ? null : h(Footer, { focus, dialog: activeDialog, mode: layout.mode }),
+    tooShort ? null : h(Footer, {
+      focus, dialog: activeDialog, width: columns, select: setFocus, refresh: reload, quit: () => exit(),
+    }),
   )
 }
 
-export async function runTui(api, { stdin = process.stdin, stdout = process.stdout } = {}) {
+export async function runTui(api, { stdin = process.stdin, stdout = process.stdout, mouse = true } = {}) {
   let latest
   const track = job => { latest = job }
-  const instance = render(h(App, { api, track }), { stdin, stdout, interactive: true, alternateScreen: true, exitOnCtrlC: false })
-  await instance.waitUntilExit()
+  const pointer = mouse ? mouseInput(stdin, stdout) : null
+  try {
+    const instance = render(h(Mouse.Provider, { value: pointer }, h(App, { api, track })), {
+      stdin: pointer?.input ?? stdin, stdout, interactive: true, alternateScreen: true, exitOnCtrlC: false,
+    })
+    await instance.waitUntilExit()
+  } finally {
+    pointer?.close()
+  }
   if (latest && !latest.terminal) {
     const target = latest.jobId ?? latest.requestId + ' --request-id'
     stdout.write('Resume with: iquest evaluations wait ' + target + '\n')

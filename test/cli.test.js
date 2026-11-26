@@ -16,6 +16,7 @@ test('generates zsh completion without loading credentials or making a request',
   assert.match(stdout, /standings\) _iquest_contests_standings/)
   assert.match(stdout, /--language=\[[^\]]+\]:language:\(cuda triton python cute cute-dsl\)/)
   assert.match(stdout, /3:file:_files/)
+  assert.match(stdout, /--no-mouse\[/)
 })
 
 test('rejects TUI usage without a terminal before loading credentials', () => {

@@ -1,7 +1,8 @@
 import { createElement as h, useState } from 'react'
 import { Box, useInput } from 'ink'
+import { HitBox } from './mouse.js'
 import { date, evaluationLines, score, time, useQuery } from './screens.js'
-import { colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
+import { Button, clamp, colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
 
 export const contextTabs = [
   { id: 'problem', label: 'Problem' },
@@ -22,45 +23,47 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const record = useQuery(api, detail && 'submissions.getSubmissionById', { id: detail }, refresh)
   const cursor = Math.min(index, Math.max(0, entries.length - 1))
   const count = Math.max(1, rows - 2)
+  const toggleScope = () => { setAll(value => !value); setIndex(0) }
+  const toggleSource = () => setSource(value => !value)
+  const open = id => { setDetail(id); setSource(false) }
+  const back = () => setDetail(null)
+
   useInput((input, key) => {
     if (detail) {
-      if (key.escape) setDetail(null)
-      if (input === 'v' && typeof record.data?.code === 'string') setSource(value => !value)
+      if (key.escape) back()
+      if (input === 'v' && typeof record.data?.code === 'string') toggleSource()
       return
     }
     if (input === 'a' && task) {
-      setAll(value => !value)
-      setIndex(0)
+      toggleScope()
       return
     }
     setIndex(shiftIndex(cursor, entries.length, key, count))
-    if (key.return && entries[cursor]) {
-      setDetail(entries[cursor].id)
-      setSource(false)
-    }
+    if (key.return && entries[cursor]) open(entries[cursor].id)
   }, { isActive: focused })
 
   if (detail) {
-    if (!record.data) return h(Notice, { request: record, empty: 'Submission details unavailable' })
     const data = record.data
     return h(Box, { flexDirection: 'column', flexGrow: 1 },
       line(detail, { color: colors.mist }),
-      line('Esc Back' + (typeof data.code === 'string' ? '   v ' + (source ? 'Results' : 'Source') : ''),
-        { color: colors.mist, dimColor: true }),
-      h(Reader, { key: String(source), text: source ? data.code : evaluationLines(data).join('\n'),
+      h(Box, { gap: 2 }, h(Button, { label: 'Esc Back', onClick: back }),
+        typeof data?.code === 'string' ? h(Button, { label: 'v ' + (source ? 'Results' : 'Source'), onClick: toggleSource }) : null),
+      !data ? h(Notice, { request: record, empty: 'Submission details unavailable' }) : h(Reader, { key: String(source), text: source ? data.code : evaluationLines(data).join('\n'),
         width, rows: rows - 2, focused, kind: source ? 'code' : undefined, horizontalWithShift: true,
         accent: stateColor(data.status) }),
     )
   }
-  const label = byProblem ? 'This problem  ·  a All submissions' :
-    'All submissions' + (task ? '  ·  a This problem' : '')
+  const label = byProblem ? 'This problem' : 'All submissions'
   const visible = visibleList(entries, cursor, count)
-  return h(Box, { flexDirection: 'column' },
-    line(label, { color: colors.mist }),
+  return h(HitBox, { flexDirection: 'column', flexGrow: 1,
+    onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
+  },
+    h(Box, { gap: 2 }, line(label, { color: colors.mist }),
+      task ? h(Button, { label: byProblem ? 'a All submissions' : 'a This problem', onClick: toggleScope }) : null),
     !entries.length ? h(Notice, { request: list, empty: 'No submissions' }) : null,
     ...visible.items.map((item, offset) => {
       const selected = visible.start + offset === cursor
-      return h(Box, { key: item.id },
+      return h(HitBox, { key: item.id, onClick: () => open(item.id) },
         line((selected ? '› ' : '  ') + (item.moderationStatus ?? item.status), {
           color: selected ? colors.cyan : stateColor(item.status), bold: selected,
         }),
@@ -94,12 +97,14 @@ function Leaderboard({ entries, problem, width, rows, focused }) {
     ]
   }
 
-  return h(Box, { flexDirection: 'column' },
+  return h(HitBox, { flexDirection: 'column', flexGrow: 1,
+    onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
+  },
     h(Box, null, ...row('#', 'Competitor', problem ? 'Score' : 'Total score', 'GPU time', { color: colors.mist })),
     ...items.map((item, offset) => {
       const current = start + offset
       const selected = current === cursor && focused
-      return h(Box, { key: current, backgroundColor: selected ? '#193245' : undefined },
+      return h(HitBox, { key: current, onClick: () => setIndex(current), backgroundColor: selected ? '#193245' : undefined },
         ...row(item.rank ?? current + 1, item.username ?? '—',
           score(item.contestScoreUnits ?? item.totalScoreUnits), time(item.totalRuntimeMs),
           { color: selected ? colors.cyan : undefined, bold: selected }))
@@ -109,7 +114,7 @@ function Leaderboard({ entries, problem, width, rows, focused }) {
   )
 }
 
-export function Context({ api, width, height, focused, tab, contest, task, problem, refresh }) {
+export function Context({ api, width, height, focused, onFocus, tab, selectTab, contest, task, problem, refresh }) {
   const rankings = useQuery(api, tab === 'rankings' && task && 'submissions.getProblemLeaderboard',
     task ? { contestId: contest.id, slug: task.slug } : undefined, refresh)
   const standings = useQuery(api, tab === 'standings' && contest && 'contests.standings',
@@ -141,8 +146,8 @@ export function Context({ api, width, height, focused, tab, contest, task, probl
       entries, problem: tab === 'rankings', width: bodyWidth, rows, focused,
     }) : h(Notice, { request, empty: 'No ranked entries' })
   }
-  return h(Panel, { title: 'CONTEST', focused, width, height },
-    h(Tabs, { entries: contextTabs, value: tab, compact: bodyWidth < 39 }),
+  return h(Panel, { title: 'CONTEST', focused, width, height, onClick: onFocus },
+    h(Tabs, { entries: contextTabs, value: tab, compact: bodyWidth < 39, select: selectTab }),
     body,
   )
 }
