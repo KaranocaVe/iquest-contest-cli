@@ -1,7 +1,7 @@
 import { createElement as h, useState } from 'react'
 import { Box, useInput } from 'ink'
 import { HitBox } from './mouse.js'
-import { ScoreTrend } from './trend.js'
+import { ScoreTrend, useScoreTrend } from './trend.js'
 import { date, evaluationLines, score, time, useQuery } from './screens.js'
 import { Button, clamp, colors, line, Notice, Panel, Reader, shiftIndex, stateColor, Tabs, visibleList } from './ui.js'
 
@@ -22,6 +22,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const list = useQuery(api, byProblem ? 'problems.getSubmissions' : 'submissions.getAllUserSubmissions',
     byProblem ? { contestId: contest.id, problemSlug: task.slug } : undefined, refresh)
   const entries = (byProblem ? list.data?.submissions : list.data) ?? []
+  const trendModel = useScoreTrend({ entries, task, byProblem, enabled: trend })
   const record = useQuery(api, detail && 'submissions.getSubmissionById', { id: detail }, refresh)
   const cursor = Math.min(index, Math.max(0, entries.length - 1))
   const count = Math.max(1, rows - 3)
@@ -32,6 +33,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   const back = () => setDetail(null)
 
   useInput((input, key) => {
+    if (key.eventType === 'release' || key.ctrl || key.meta) return
     if (detail) {
       if (key.escape) back()
       if (input === 'v' && typeof record.data?.code === 'string') toggleSource()
@@ -41,12 +43,13 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
       toggleScope()
       return
     }
-    if (input === 't' && !key.ctrl && !key.meta) {
+    if (input === 't') {
       toggleTrend()
       return
     }
     if (trend) {
       if (key.escape) setTrend(false)
+      else trendModel.handleInput(input, key)
       return
     }
     setIndex(shiftIndex(cursor, entries.length, key, count))
@@ -71,7 +74,7 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
       (compact ? 'a Problem' : 'a This problem'), onClick: toggleScope }) : null,
     h(Button, { label: trend ? 't List' : 't Trend', onClick: toggleTrend, active: trend }))
   if (trend) return h(Box, { flexDirection: 'column' }, controls,
-    h(ScoreTrend, { key: String(Boolean(byProblem)), entries, task, byProblem, request: list, width, rows: rows - 1, focused }))
+    h(ScoreTrend, { model: trendModel, byProblem, request: list, width, rows: rows - 1 }))
 
   const visible = visibleList(entries, cursor, count)
   const scoreWidth = 12

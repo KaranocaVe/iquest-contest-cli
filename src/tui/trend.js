@@ -1,5 +1,5 @@
 import { createElement as h, useMemo, useState } from 'react'
-import { Box, useInput } from 'ink'
+import { Box } from 'ink'
 import { HitBox } from './mouse.js'
 import { date, score } from './screens.js'
 import { Button, clamp, colors, line, Notice, shiftIndex } from './ui.js'
@@ -104,32 +104,37 @@ function Plot({ points, width, height, selected, select }) {
   )
 }
 
-export function ScoreTrend({ entries, task, byProblem, request, width, rows, focused }) {
-  const series = useMemo(() => seriesFor(entries, task, byProblem), [entries, task, byProblem])
-  const [seriesKey, setSeriesKey] = useState(null)
-  const [pointId, setPointId] = useState(null)
-  const seriesIndex = Math.max(0, series.findIndex(item => item.key === seriesKey))
+export function useScoreTrend({ entries, task, byProblem, enabled }) {
+  const series = useMemo(() => enabled ? seriesFor(entries, task, byProblem) : [], [entries, task, byProblem, enabled])
+  const [choice, setChoice] = useState({})
+  const seriesIndex = Math.max(0, series.findIndex(item => item.key === choice.series))
   const current = series[seriesIndex]
   const points = current?.points ?? []
-  const remembered = points.findIndex(point => point.id === pointId)
+  const remembered = current?.key === choice.series ? points.findIndex(point => point.id === choice.point) : -1
   const selected = remembered >= 0 ? remembered : points.length - 1
-  const point = points[selected]
-  const choose = index => { if (points[index]) setPointId(points[index].id) }
-  const switchSeries = step => {
-    const next = series[(seriesIndex + step + series.length) % series.length]
-    if (next) {
-      setSeriesKey(next.key)
-      setPointId(null)
-    }
+
+  function choose(index) {
+    if (points[index] && index !== selected) setChoice({ series: current.key, point: points[index].id })
   }
-  useInput((input, key) => {
-    if (key.eventType === 'release' || key.ctrl || key.meta) return
+
+  function switchSeries(step) {
+    const next = series[(seriesIndex + step + series.length) % series.length]
+    if (next) setChoice({ series: next.key })
+  }
+
+  function handleInput(input, key) {
     if (series.length > 1 && (input === ',' || input === '.')) switchSeries(input === ',' ? -1 : 1)
     else choose(shiftIndex(selected, points.length, key, 5))
-  }, { isActive: focused })
+  }
 
+  return { current, points, seriesIndex, seriesCount: series.length, selected, choose, switchSeries, handleInput }
+}
+
+export function ScoreTrend({ model, byProblem, request, width, rows }) {
+  const { current, points, seriesIndex, seriesCount, selected, choose, switchSeries } = model
+  const point = points[selected]
   if (!point) return h(Notice, { request, empty: 'No scored submissions with timestamps' })
-  const multiple = series.length > 1
+  const multiple = seriesCount > 1
   const showContest = !byProblem && Boolean(current.contest) && rows >= 7
   const showControls = rows >= 8
   const height = Math.max(3, Math.min(12, rows - 3 - Number(showControls) - Number(showContest)))
@@ -140,7 +145,7 @@ export function ScoreTrend({ entries, task, byProblem, request, width, rows, foc
     h(Box, { gap: 1 },
       multiple ? h(Button, { label: '‹', onClick: () => switchSeries(-1) }) : null,
       h(Box, { flexGrow: 1, minWidth: 0 }, line(current.title, { bold: true })),
-      multiple ? line((seriesIndex + 1) + '/' + series.length, { color: colors.mist }) : null,
+      multiple ? line((seriesIndex + 1) + '/' + seriesCount, { color: colors.mist }) : null,
       multiple ? h(Button, { label: '›', onClick: () => switchSeries(1) }) : null),
     showContest ? line(current.contest, { color: colors.mist }) : null,
     h(Plot, { points, width, height, selected, select: choose }),
