@@ -13,6 +13,8 @@ const cuteTypes = {
   size_t: 'Int64', uint32_t: 'UInt32', uint64_t: 'UInt64',
 }
 
+export const languageChoices = ['cuda', 'triton', 'python', 'cute', 'cute-dsl']
+
 export function languageId(value) {
   const id = { triton: 'python', 'cute-dsl': 'cute' }[value] ?? value
   if (!['cuda', 'python', 'cute'].includes(id)) {

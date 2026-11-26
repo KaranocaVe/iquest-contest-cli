@@ -5,6 +5,19 @@ import test from 'node:test'
 
 const entry = fileURLToPath(new URL('../bin/iquest.js', import.meta.url))
 
+test('generates zsh completion without loading credentials or making a request', () => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [entry, 'completion', 'zsh'], {
+    encoding: 'utf8',
+    env: { ...process.env, IQUEST_COOKIE: 'invalid-cookie' },
+  })
+  assert.equal(status, 0, stderr)
+  assert.equal(stderr, '')
+  assert.match(stdout, /^#compdef iquest\n/)
+  assert.match(stdout, /standings\) _iquest_contests_standings/)
+  assert.match(stdout, /--language=\[[^\]]+\]:language:\(cuda triton python cute cute-dsl\)/)
+  assert.match(stdout, /3:file:_files/)
+})
+
 function stubFetch() {
   const expected = JSON.parse(process.env.IQUEST_TEST_REQUEST)
   globalThis.fetch = async (url, options) => {

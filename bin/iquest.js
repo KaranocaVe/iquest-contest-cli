@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-import { Command, InvalidArgumentError } from 'commander'
+import { Command, InvalidArgumentError, Option } from 'commander'
 import { readFile } from 'node:fs/promises'
 import { extname } from 'node:path'
 import { ApiError, createApi } from '../src/api.js'
 import { forgetCookie, importCookie, loadCookie, loginWithEdge, signOut, whoAmI } from '../src/auth.js'
+import { zshCompletion } from '../src/completion.js'
 import { enqueue, lookupEvaluation, waitForEvaluation } from '../src/evaluations.js'
-import { languageId, template } from '../src/templates.js'
+import { languageChoices, languageId, template } from '../src/templates.js'
 
 const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
 const program = new Command()
@@ -47,6 +48,9 @@ function integer(value, min, max) {
 function timeout(value) {
   return integer(value, 1, 86_400)
 }
+
+const languageOption = () => new Option('-l, --language <language>', 'kernel language')
+  .choices(languageChoices).argParser(languageId)
 
 async function jsonFile(path) {
   try {
@@ -105,7 +109,7 @@ problems.command('list <contest>').description('List the tasks in a contest.').a
   print(contest.tasks)
 })
 problems.command('template <contest> <problem>').description('Write a starter kernel to stdout.')
-  .option('-l, --language <language>', 'cuda, triton, or cute', languageId, 'cuda')
+  .addOption(languageOption().default('cuda'))
   .action(async (contestId, slug, { language }) => {
     const problem = await (await api()).rpc('problems.getById', task(contestId, slug))
     process.stdout.write(template(problem.parameters, language))
@@ -164,7 +168,7 @@ async function printEvaluation(client, receipt, options) {
 function submitCommand(mode, description) {
   waitOptions(program.command(mode + ' <contest> <problem> <file>')
     .description(description)
-    .option('-l, --language <language>', 'cuda, triton, or cute', languageId)
+    .addOption(languageOption())
     .option('--gpu <name>', 'GPU type', 'H20')
     .option('--request-id <uuid>', 'reuse a request ID for an identical evaluation')
     .option('--wait', 'wait for the final verdict'))
@@ -257,6 +261,10 @@ organizer.command('delete <contest>').description('Delete a contest and its eval
   })
 organizer.command('decide <json-file>').description('Record a private review verdict.')
   .action(async path => mutation('organizer.decide', await jsonFile(path)))
+
+program.command('completion').description('Generate a shell completion script.')
+  .command('zsh').description('Write the zsh completion script to stdout.')
+  .action(() => process.stdout.write(zshCompletion(program)))
 
 program.configureOutput({
   writeErr: () => {},
