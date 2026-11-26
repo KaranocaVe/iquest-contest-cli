@@ -1,6 +1,6 @@
 # IQuest Contest CLI
 
-用 Node.js 操作 IQuest GPU 内核评测平台。支持 CUDA C++、Triton 和 CuTe DSL，默认使用 H20。参赛账号可以查赛事、题目和排名，生成代码模板。
+用 Node.js 操作 IQuest GPU 内核评测平台。支持 CUDA C++、Triton 和 CuTe DSL，默认使用 H20。参赛账号可以查赛事、题目和排名，生成代码模板，运行样例和提交正式评测。
 
 ## 安装与登录
 
@@ -17,3 +17,55 @@ iquest auth status --json
 
 `auth login` 打开独立的 Edge 窗口。在网页完成 GitHub 登录后，CLI 将 IQuest 会话保存在 `${XDG_CONFIG_HOME:-$HOME/.config}/iquest/session-cookie`，权限为 `0600`。可用 `IQUEST_SESSION_FILE` 指定路径。无界面执行可通过 secret manager 注入 `IQUEST_COOKIE`，也可以通过标准输入将该站点的 Cookie header 传给 `iquest auth import`。环境变量优先于本地文件。用 `iquest auth logout` 删除本地会话。
 
+## 评测
+
+取当前可见赛事的 ID，然后选一道题。下面用 SELU 作为示例。
+
+```sh
+iquest contests list --json
+iquest problems list "$contest" --json
+iquest problems show "$contest" selu --json
+iquest problems template "$contest" selu --language triton > solution.py
+# 实现 solution.py 中的内核
+iquest run "$contest" selu solution.py --wait --events --json
+iquest submit "$contest" selu solution.py --wait --events --json
+```
+
+`.cu` 和 `.cpp` 默认识别为 CUDA，`.py` 默认识别为 Triton。CuTe DSL 使用 `--language cute`。从 stdin 读取代码时，文件参数写 `-`，同时指定 `--language`。
+
+### Agent 调用约定
+
+- stdout 是一个 JSON 值。加 `--json` 输出紧凑格式。模板和源码命令直接输出文本。
+- 启动评测时，stderr 先收到 `evaluation.request`，其中含 `requestId`。加 `--wait` 后还会收到含 `jobId` 和 `submissionId` 的受理消息。加 `--events` 可实时读到 SSE 进度与结果。所有诊断和错误各占一行 JSON。
+- 每个账号同时运行一个评测。用 `--wait` 串行执行 Run 和 Submit，或在调度器里按账号串行化。
+- 异步调用省略 `--wait`。受理回执含 `requestId` 和 `jobId`。有正式提交时也含 `submissionId`。
+- 调用方可用 `--request-id UUID` 提前指定请求身份。只对相同模式、题目、语言、GPU 和源码复用该 ID。
+- 断线或超时后，可用 `iquest evaluations show "$request_id" --request-id --json` 核实受理，或用 `iquest evaluations wait "$job_id" --json` 回放并等待。带 `--after N` 从事件 N 之后开始。终止 CLI 等待后，平台继续运行已受理的评测。
+- 等待结果的 `events` 数组包含本次回放的编号事件。测试、benchmark、日志和可用的 PTX/SASS 随平台事件返回。正式提交详情也可用 `iquest submissions show "$submission_id" --json` 查询。
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 请求成功，或者等待结果为 `PASSED` / `ACCEPTED` |
+| 1 | 平台、协议、网络或本地 I/O 错误 |
+| 2 | 命令参数错误 |
+| 3 | 会话无效或已过期 |
+| 10 | 评测结束，结果未通过 |
+| 12 | 等待超时，保留请求或任务 ID 以继续查询 |
+
+## 其他命令
+
+| 命令 | 用途 |
+| --- | --- |
+| `contests show <contest>` | 赛事状态、题目和提交配额 |
+| `contests standings <contest>` | 赛事总榜 |
+| `problems leaderboard <contest> <problem>` | 单题榜 |
+| `submissions list [--contest <id>] [--problem <slug>]` | 自己的提交历史 |
+| `submissions show <id>` | 提交详情、测试和 benchmark |
+| `submissions source <id>` | 输出有权限查看的提交源码 |
+| `submissions invalidate <id>` | 作废自己的提交 |
+| `user <username>` | 公开参赛者资料 |
+| `health` | 平台就绪状态 |
+
+## 开发
+
+`npm test` 在本地验证 HTTP、断线恢复和事件重放。CLI 直接使用评测网页当前的 tRPC 与评测协议 v2。平台升级后可用 `health`、赛事只读查询、样例 Run 和练习赛 Submit 检查兼容性。

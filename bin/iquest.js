@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 import { Command, InvalidArgumentError } from 'commander'
 import { readFile } from 'node:fs/promises'
+import { extname } from 'node:path'
 import { ApiError, createApi } from '../src/api.js'
 import { forgetCookie, importCookie, loadCookie, loginWithEdge, whoAmI } from '../src/auth.js'
+import { enqueue, lookupEvaluation, waitForEvaluation } from '../src/evaluations.js'
 import { languageId, template } from '../src/templates.js'
 
 const packageInfo = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'))
@@ -121,6 +123,73 @@ submissions.command('invalidate <id>').description('Exclude your submission from
   .action(async submissionId => {
     const client = await api()
     print(await client.rpc('submissions.invalidateOwnSubmission', { submissionId }, { mutation: true }))
+  })
+
+function waitOptions(command) {
+  return command
+    .option('--timeout <seconds>', 'maximum wait for the evaluation', timeout, 900)
+    .option('--events', 'write progress events as JSON lines to stderr')
+}
+
+async function printEvaluation(client, receipt, options) {
+  const result = await waitForEvaluation(client, receipt, {
+    timeoutMs: options.timeout * 1000,
+    after: options.after,
+    onEvent: options.events ? event => diagnostic({ type: 'evaluation.event', ...event }) : undefined,
+  })
+  print(result)
+  if (!['PASSED', 'ACCEPTED'].includes(result.status)) process.exitCode = 10
+}
+
+function submitCommand(mode, description) {
+  waitOptions(program.command(mode + ' <contest> <problem> <file>')
+    .description(description)
+    .option('-l, --language <language>', 'cuda, triton, or cute', languageId)
+    .option('--gpu <name>', 'GPU type', 'H20')
+    .option('--request-id <uuid>', 'reuse a request ID for an identical evaluation')
+    .option('--wait', 'wait for the final verdict'))
+    .action(async (contestId, problemSlug, path, options) => {
+      const inferred = { '.cu': 'cuda', '.cpp': 'cuda', '.py': 'python' }[extname(path).toLowerCase()]
+      const language = options.language ?? inferred
+      if (!language) throw new ApiError('Supply --language for this file or stdin.', { code: 'USAGE' })
+      if (path === '-' && process.stdin.isTTY) {
+        throw new ApiError('Pipe the source to stdin when using -.', { code: 'USAGE' })
+      }
+      const code = await readText(path)
+      if (!code.trim() || code.length > 524_288) {
+        throw new ApiError('Kernel source must contain 1 to 524,288 characters.', { code: 'USAGE' })
+      }
+      const client = await api()
+      const receipt = await enqueue(client, mode, {
+        contestId, problemSlug, code, language, gpuType: options.gpu.toUpperCase(),
+      }, {
+        requestId: options.requestId,
+        onRequest: requestId => diagnostic({ type: 'evaluation.request', requestId }),
+      })
+      if (!options.wait) print(receipt)
+      else {
+        diagnostic({ type: 'evaluation.receipt', requestId: receipt.requestId,
+          jobId: receipt.jobId, submissionId: receipt.submissionId })
+        await printEvaluation(client, receipt, options)
+      }
+    })
+}
+
+submitCommand('run', 'Run a kernel against the sample tests.')
+submitCommand('submit', 'Submit a kernel for full tests and benchmarking.')
+
+const evaluations = program.command('evaluations').description('Look up or resume evaluation jobs.')
+function evaluationLookupOptions(command) {
+  return command.option('--request-id', 'interpret the ID as a client request ID')
+}
+const ids = (id, byRequest) => byRequest ? { requestId: id } : { jobId: id }
+evaluationLookupOptions(evaluations.command('show <id>').description('Return the latest job receipt.'))
+  .action(async (id, { requestId }) => print(await lookupEvaluation(await api(), ids(id, requestId))))
+waitOptions(evaluationLookupOptions(evaluations.command('wait <id>').description('Replay events and wait for a terminal verdict.')))
+  .option('--after <event-id>', 'resume after a previously processed event', value => integer(value, 0, Number.MAX_SAFE_INTEGER), 0)
+  .action(async (id, options) => {
+    const client = await api()
+    await printEvaluation(client, await lookupEvaluation(client, ids(id, options.requestId)), options)
   })
 
 program.configureOutput({
