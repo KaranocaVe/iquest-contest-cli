@@ -141,7 +141,7 @@ function App({ api, track }) {
         h(Box, { display: visible.center ? 'flex' : 'none' },
           h(Context, {
             api, width: layout.center, height, focused: visible.center && focus === 'center', tab,
-            contest, task, problem, refresh: refresh + submissionRefresh,
+            contest, task, problem, account: session.data, refresh: refresh + submissionRefresh,
             onFocus: () => setFocus('center'), selectTab: setTab,
           }))),
       h(MouseScope.Provider, { value: { enabled: visible.work } },

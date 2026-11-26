@@ -78,20 +78,30 @@ function SubmissionHistory({ api, contest, task, refresh, focused, width, rows }
   )
 }
 
-function Leaderboard({ entries, problem, width, rows, focused }) {
+function Leaderboard({ entries, problem, width, rows, focused, account }) {
   const [index, setIndex] = useState(0)
-  const count = Math.max(1, rows - 2)
-  const cursor = Math.min(index, entries.length - 1)
+  const byId = account?.id ? entries.findIndex(item => item.userId === account.id) : -1
+  const ownIndex = byId >= 0 || !account?.username ? byId : entries.findIndex(item =>
+    (!account.id || !item.userId) && item.username === account.username)
+  const own = entries[ownIndex]
+  const showRank = Boolean(account?.id || account?.username)
+  const count = Math.max(1, rows - (showRank ? 3 : 2))
+  const cursor = Math.min(index, Math.max(0, entries.length - 1))
   const { start, items } = visibleList(entries, cursor, count)
   const runtime = problem && width >= 40
   const nameWidth = width - 5 - 12 - (runtime ? 12 : 0)
+  const jump = () => setIndex(ownIndex)
 
-  useInput((_, key) => setIndex(shiftIndex(cursor, entries.length, key, count)), { isActive: focused })
+  useInput((input, key) => {
+    if (key.eventType === 'release') return
+    if (input === 'm' && !key.ctrl && !key.meta && own) jump()
+    else setIndex(shiftIndex(cursor, entries.length, key, count))
+  }, { isActive: focused })
 
-  function row(rank, username, points, gpu, props) {
+  function row(rank, name, points, gpu, props) {
     return [
       h(Box, { width: 5, flexShrink: 0 }, line(rank, props)),
-      h(Box, { width: nameWidth, flexShrink: 0 }, line(username, props)),
+      h(Box, { width: nameWidth, flexShrink: 0 }, line(name, props)),
       h(Box, { width: 12, flexShrink: 0, justifyContent: 'flex-end' }, line(points, props)),
       runtime ? h(Box, { width: 12, flexShrink: 0, justifyContent: 'flex-end' }, line(gpu, props)) : null,
     ]
@@ -100,21 +110,28 @@ function Leaderboard({ entries, problem, width, rows, focused }) {
   return h(HitBox, { flexDirection: 'column', flexGrow: 1,
     onScroll: ({ y }) => { if (y) setIndex(value => clamp(value + y * 3, entries.length - 1)) },
   },
+    own ? h(Box, null, h(Button, {
+      label: 'm My rank #' + (own.rank ?? ownIndex + 1), onClick: jump, color: colors.green,
+    })) : showRank ? line('My rank —', { color: colors.mist }) : null,
     h(Box, null, ...row('#', 'Competitor', problem ? 'Score' : 'Total score', 'GPU time', { color: colors.mist })),
     ...items.map((item, offset) => {
       const current = start + offset
+      const mine = current === ownIndex
       const selected = current === cursor && focused
-      return h(HitBox, { key: current, onClick: () => setIndex(current), backgroundColor: selected ? '#193245' : undefined },
-        ...row(item.rank ?? current + 1, item.username ?? '—',
-          score(item.contestScoreUnits ?? item.totalScoreUnits), time(item.totalRuntimeMs),
-          { color: selected ? colors.cyan : undefined, bold: selected }))
+      const name = (mine ? 'You ' : '') + (item.username ?? '—')
+      return h(HitBox, {
+        key: current, onClick: () => setIndex(current),
+        backgroundColor: mine ? '#173b32' : selected ? '#193245' : undefined,
+      }, ...row(item.rank ?? current + 1, name,
+        score(item.contestScoreUnits ?? item.totalScoreUnits), time(item.totalRuntimeMs),
+        { color: mine ? colors.green : selected ? colors.cyan : undefined, bold: mine || selected }))
     }),
     entries.length > count ? h(Box, { justifyContent: 'flex-end' },
       line((start + 1) + '–' + (start + items.length) + ' / ' + entries.length, { color: colors.mist })) : null,
   )
 }
 
-export function Context({ api, width, height, focused, onFocus, tab, selectTab, contest, task, problem, refresh }) {
+export function Context({ api, width, height, focused, onFocus, tab, selectTab, contest, task, problem, account, refresh }) {
   const rankings = useQuery(api, tab === 'rankings' && task && 'submissions.getProblemLeaderboard',
     task ? { contestId: contest.id, slug: task.slug } : undefined, refresh)
   const standings = useQuery(api, tab === 'standings' && contest && 'contests.standings',
@@ -143,7 +160,7 @@ export function Context({ api, width, height, focused, onFocus, tab, selectTab, 
     const entries = tab === 'rankings' ? request.data : request.data?.rows
     body = entries?.length ? h(Leaderboard, {
       key: tab + ':' + contest?.id + ':' + task?.slug,
-      entries, problem: tab === 'rankings', width: bodyWidth, rows, focused,
+      entries, problem: tab === 'rankings', width: bodyWidth, rows, focused, account,
     }) : h(Notice, { request, empty: 'No ranked entries' })
   }
   return h(Panel, { title: 'CONTEST', focused, width, height, onClick: onFocus },

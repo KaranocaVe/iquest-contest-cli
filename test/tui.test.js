@@ -168,3 +168,63 @@ test('TUI confirms a scored submission once and keeps its evaluation during navi
   assert.equal(tty.stdin.isRaw, false)
   assert.match(tty.protocol, /\x1b\[\?1006l\x1b\[\?1000l/)
 })
+
+test('TUI shows and jumps to the signed-in user on both leaderboards', async t => {
+  const account = { id: 'viewer-id', username: 'fixture' }
+  const contest = { id: 'practice', title: 'Practice', state: 'RUNNING' }
+  const tasks = [
+    { label: '1', title: 'Sample A', slug: 'sample-a' },
+    { label: '2', title: 'Sample B', slug: 'sample-b' },
+  ]
+  const competitors = Array.from({ length: 34 }, (_, index) => ({
+    username: 'runner-' + (index + 1),
+    userId: 'runner-id-' + index,
+  }))
+  const rankings = [...competitors.slice(0, 33), { username: 'ranked-me', userId: account.id }]
+  const standings = [
+    ...competitors.slice(0, 33).map((item, index) => ({ ...item, rank: index + 1 })),
+    { username: account.username, rank: 33 },
+  ]
+  const api = {
+    async json() { return { user: account } },
+    async rpc(procedure, input) {
+      if (procedure === 'contests.list') return [contest]
+      if (procedure === 'contests.get') return { ...contest, tasks }
+      if (procedure === 'problems.getById') return { title: input.slug, description: 'Problem statement' }
+      if (procedure === 'submissions.getProblemLeaderboard') {
+        return input.slug === 'sample-a' ? rankings : [{ username: account.username, userId: 'other-id' }]
+      }
+      if (procedure === 'contests.standings') return { rows: standings }
+      throw new Error('Unexpected RPC ' + procedure)
+    },
+  }
+  const tty = terminal()
+  const tui = runTui(api, tty)
+  t.after(async () => { tty.send('\x03'); await tui })
+  await tty.expect(['Problem statement', '@fixture'])
+
+  tty.click('Rankings')
+  await tty.expect(['m My rank #34', 'runner-1'], ['You ranked-me'])
+  tty.send('m')
+  await tty.expect(['m My rank #34', 'You ranked-me'])
+  tty.send('\x1b[H')
+  await tty.expect(['m My rank #34', 'runner-1'], ['You ranked-me'])
+  tty.click('m My rank #34')
+  await tty.expect(['You ranked-me'])
+
+  tty.click('Standings')
+  await tty.expect(['Total score', 'm My rank #33'], ['You fixture'])
+  tty.click('m My rank #33')
+  await tty.expect(['33   You fixture'])
+  tty.resize(48)
+  await tty.expect(['33   You fixture', 'm My rank #33'], ['EXPLORER'])
+
+  tty.resize(132)
+  await tty.expect(['EXPLORER', '2  Sample B'])
+  tty.click('2  Sample B')
+  await tty.expect(['/  Sample B', 'Problem statement'])
+  tty.click('Rankings')
+  await tty.expect(['My rank —', 'fixture'], ['You fixture', 'm My rank #'])
+  tty.send('q')
+  await tui
+})
